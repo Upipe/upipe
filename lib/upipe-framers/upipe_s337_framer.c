@@ -101,8 +101,10 @@ static ssize_t upipe_s337f_sync(struct upipe *upipe, struct uref *uref)
     uref_sound_read_int32_t(uref, 0, -1, &in, 1);
 
     for (size_t i = 0; i < size; i++)
-        if ((in[2*i+0] == (0x6f872 << 12) && in[2*i+1] == (0x54e1f << 12)) ||
-                ((in[2*i+0] == (0x96f872 << 8) && in[2*i+1] == (0xa54e1f << 8)))) {
+        if ((in[2*i+0] == (int32_t)(0x6f872u << 12) &&
+             in[2*i+1] == (int32_t)(0x54e1fu << 12)) ||
+            (in[2*i+0] == (int32_t)(0x96f872u << 8) &&
+             in[2*i+1] == (int32_t)(0xa54e1fu << 8))) {
             uref_sound_unmap(uref, 0, -1, 1);
             return i;
         }
