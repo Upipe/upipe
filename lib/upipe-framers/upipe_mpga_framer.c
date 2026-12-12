@@ -984,6 +984,7 @@ static bool upipe_mpgaf_handle_latm(struct upipe *upipe, struct ubuf *ubuf,
     if (same_stream_mux) {
         if (upipe_mpgaf->flow_def_attr == NULL) {
             upipe_warn(upipe, "discarding payload without configuration");
+            ubuf_block_stream_clean(&s);
             return false;
         }
     } else if (!upipe_mpgaf_handle_latm_config(upipe, &s)) {
@@ -1720,8 +1721,10 @@ static bool upipe_mpgaf_work_raw(struct upipe *upipe, struct uref *uref,
     }
 
     if (upipe_mpgaf->encaps_input == UREF_MPGA_ENCAPS_LATM &&
-        !upipe_mpgaf_handle_latm(upipe, uref->ubuf, 0, size))
+        !upipe_mpgaf_handle_latm(upipe, uref->ubuf, 0, size)) {
+        uref_free(uref);
         return true;
+    }
 
     if (unlikely(!upipe_mpgaf->acquired)) {
         upipe_mpgaf_sync_acquired(upipe);
