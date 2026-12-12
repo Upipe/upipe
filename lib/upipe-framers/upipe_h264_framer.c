@@ -2066,6 +2066,10 @@ static struct uref *upipe_h264f_prepare_annexb(struct upipe *upipe)
         upipe_throw_fatal(upipe, UBASE_ERR_ALLOC);
         return NULL;
     }
+    /* the stream head keeps the NAL offsets of earlier, longer access units:
+     * drop those past the NALs recorded for this one */
+    for (uint64_t i = upipe_h264f->au_nal_units;
+         ubase_check(uref_h26x_delete_nal_offset(uref, i)); i++);
     upipe_h264f->au_nal_units = 0;
 
     int err = upipe_h264f_prepare_au(upipe, uref);
