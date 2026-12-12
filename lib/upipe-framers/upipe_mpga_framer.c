@@ -1122,6 +1122,22 @@ static void upipe_mpgaf_build_asc_samplerate(struct ubits *bw,
         ubits_put(bw, 24, samplerate);
 }
 
+/** @internal @This builds an AudioSpecificConfig audio object type, with
+ * the escape for types from 32.
+ *
+ * @param bw pointer to ubits structure
+ * @param aot audio object type
+ */
+static void upipe_mpgaf_build_asc_aot(struct ubits *bw, uint16_t aot)
+{
+    if (aot < 31) {
+        ubits_put(bw, 5, aot);
+        return;
+    }
+    ubits_put(bw, 5, 31);
+    ubits_put(bw, 6, (aot - 32) & 0x3f);
+}
+
 /** @internal @This builds the global headers of the flow definition packet.
  *
  * @param upipe description structure of the pipe
@@ -1132,7 +1148,7 @@ static void upipe_mpgaf_build_asc(struct upipe *upipe, struct ubits *bw)
     struct upipe_mpgaf *upipe_mpgaf = upipe_mpgaf_from_upipe(upipe);
 
     /* AudioSpecificConfig */
-    ubits_put(bw, 5, upipe_mpgaf->asc_aot);
+    upipe_mpgaf_build_asc_aot(bw, upipe_mpgaf->asc_aot);
     upipe_mpgaf_build_asc_samplerate(bw, upipe_mpgaf->base_samplerate_idx,
                                      upipe_mpgaf->base_samplerate);
     ubits_put(bw, 4, upipe_mpgaf->channels);
@@ -1141,7 +1157,7 @@ static void upipe_mpgaf_build_asc(struct upipe *upipe, struct ubits *bw)
         upipe_mpgaf->asc_aot == ASC_TYPE_PS) {
         upipe_mpgaf_build_asc_samplerate(bw, upipe_mpgaf->samplerate_idx,
                                          upipe_mpgaf->samplerate);
-        ubits_put(bw, 5, upipe_mpgaf->asc_base_aot);
+        upipe_mpgaf_build_asc_aot(bw, upipe_mpgaf->asc_base_aot);
     }
 
     /* GASpecificConfig */
