@@ -460,8 +460,9 @@ static bool upipe_h264f_activate_sps(struct upipe *upipe, uint32_t sps_id)
     if (unlikely(upipe_h264f->sps[sps_id] == NULL))
         return false;
     /* the SPS fields are overwritten below: if this SPS is invalid, no SPS
-     * is active any more */
+     * is active any more, and the active PPS must be activated again */
     upipe_h264f->active_sps = -1;
+    upipe_h264f->active_pps = -1;
 
     struct uref *flow_def = upipe_h264f_alloc_flow_def_attr(upipe);
     if (unlikely(flow_def == NULL)) {
@@ -1101,8 +1102,10 @@ static int upipe_h264f_handle_sps(struct upipe *upipe, struct ubuf *ubuf,
     }
 
     if (upipe_h264f->active_sps == sps_id &&
-        !ubase_check(ubuf_block_equal(upipe_h264f->sps[sps_id], ubuf)))
+        !ubase_check(ubuf_block_equal(upipe_h264f->sps[sps_id], ubuf))) {
         upipe_h264f->active_sps = -1;
+        upipe_h264f->active_pps = -1;
+    }
 
     if (upipe_h264f->sps[sps_id] != NULL)
         ubuf_free(upipe_h264f->sps[sps_id]);
