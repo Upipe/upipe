@@ -1387,6 +1387,7 @@ static void upipe_mpgvf_work(struct upipe *upipe, struct upump **upump_p)
         }
 
         if (unlikely(upipe_mpgvf->flow_def_requested == NULL)) {
+            uref_free(upipe_mpgvf->uref_output);
             upipe_mpgvf->uref_output = uref;
             return;
         }
@@ -1405,6 +1406,7 @@ static void upipe_mpgvf_work(struct upipe *upipe, struct upump **upump_p)
         return;
 
     if (unlikely(upipe_mpgvf->flow_def_requested == NULL)) {
+        uref_free(upipe_mpgvf->uref_output);
         upipe_mpgvf->uref_output = uref;
         return;
     }

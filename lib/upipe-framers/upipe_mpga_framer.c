@@ -1713,6 +1713,7 @@ static void upipe_mpgaf_work(struct upipe *upipe, struct upump **upump_p)
         upipe_mpgaf->next_frame_size = -1;
 
         if (unlikely(upipe_mpgaf->flow_def_requested == NULL)) {
+            uref_free(upipe_mpgaf->uref_output);
             upipe_mpgaf->uref_output = uref;
             return;
         }
