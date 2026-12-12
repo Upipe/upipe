@@ -2757,6 +2757,33 @@ static bool upipe_h264f_handle(struct upipe *upipe, struct uref *uref,
             return true;
     }
 
+    if (unlikely(upipe_h264f->complete_input && !upipe_h264f->au_size)) {
+        /* each buffer is an access unit: it starts at its first start code,
+         * anything before would be taken for a NAL unit, and the scan
+         * starts afresh */
+        upipe_h264f->scan_context = UINT32_MAX;
+        if (unlikely(upipe_h264f->next_uref != NULL)) {
+            /* octets left over from the previous access unit */
+            upipe_h264f_clean_uref_stream(upipe);
+            upipe_h264f_init_uref_stream(upipe);
+        }
+        size_t offset = 0;
+        if (unlikely(!ubase_check(uref_block_find(uref, &offset, 3,
+                                                  0, 0, 1)))) {
+            upipe_warn(upipe, "discarding access unit without start code");
+            uref_free(uref);
+            return true;
+        }
+        uint8_t zero;
+        if (offset && ubase_check(uref_block_extract(uref, offset - 1, 1,
+                                                     &zero)) && !zero)
+            offset--;
+        if (unlikely(offset)) {
+            upipe_warn(upipe, "discarding data before the first start code");
+            uref_block_resize(uref, offset, -1);
+        }
+    }
+
     if (unlikely(ubase_check(uref_flow_get_discontinuity(uref))))
         upipe_h264f->got_discontinuity = true;
 
