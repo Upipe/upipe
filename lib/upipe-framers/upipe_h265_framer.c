@@ -777,6 +777,7 @@ static bool upipe_h265f_activate_sps(struct upipe *upipe, uint32_t sps_id)
     struct ubuf_block_stream *s = &f.s;
     if (!ubase_check(ubuf_block_stream_init(s, upipe_h265f->sps[sps_id], 2))) {
         upipe_throw_fatal(upipe, UBASE_ERR_ALLOC);
+        uref_free(flow_def);
         return false;
     }
 
@@ -788,6 +789,7 @@ static bool upipe_h265f_activate_sps(struct upipe *upipe, uint32_t sps_id)
 
     if (!upipe_h265f_activate_vps(upipe, vps_id)) {
         ubuf_block_stream_clean(s);
+        uref_free(flow_def);
         return false;
     }
 
@@ -911,6 +913,7 @@ static bool upipe_h265f_activate_sps(struct upipe *upipe, uint32_t sps_id)
         upipe_err_va(upipe, "invalid SPS (bit_depth_luma %"PRIu32")",
                      luma_depth);
         ubuf_block_stream_clean(s);
+        uref_free(flow_def);
         return false;
     }
 
@@ -919,6 +922,7 @@ static bool upipe_h265f_activate_sps(struct upipe *upipe, uint32_t sps_id)
         upipe_err_va(upipe, "invalid SPS (bit_depth_chroma %"PRIu32")",
                      chroma_depth);
         ubuf_block_stream_clean(s);
+        uref_free(flow_def);
         return false;
     }
 
@@ -960,6 +964,7 @@ static bool upipe_h265f_activate_sps(struct upipe *upipe, uint32_t sps_id)
                 upipe_err_va(upipe, "invalid chroma format %"PRIu32,
                              chroma_idc);
                 ubuf_block_stream_clean(s);
+                uref_free(flow_def);
                 return false;
         }
         uint8_t msize = (chroma_depth + 7) / 8;
@@ -979,6 +984,7 @@ static bool upipe_h265f_activate_sps(struct upipe *upipe, uint32_t sps_id)
         upipe_err_va(upipe, "invalid SPS (max_pic_order_cnt %"PRIu32")",
                      log2_max_pic_order_cnt);
         ubuf_block_stream_clean(s);
+        uref_free(flow_def);
         return false;
     }
 
@@ -1044,6 +1050,7 @@ static bool upipe_h265f_activate_sps(struct upipe *upipe, uint32_t sps_id)
     if (num_short_term_ref_pic_sets > 64) {
         upipe_err(upipe, "invalid SPS (num_short_term_ref_pic_sets)");
         ubuf_block_stream_clean(s);
+        uref_free(flow_def);
         return false;
     }
 
@@ -1058,6 +1065,7 @@ static bool upipe_h265f_activate_sps(struct upipe *upipe, uint32_t sps_id)
                 delta_poc, used_by_curr_pic)) {
             upipe_err(upipe, "invalid SPS (short_term_ref_pic_sets)");
             ubuf_block_stream_clean(s);
+            uref_free(flow_def);
             return false;
         }
     }
@@ -1200,6 +1208,7 @@ static bool upipe_h265f_activate_sps(struct upipe *upipe, uint32_t sps_id)
                 if (!ubase_check(upipe_h265f_stream_parse_hrd(upipe, s,
                                  &octet_rate, &cpb_size))) {
                     ubuf_block_stream_clean(s);
+                    uref_free(flow_def);
                     return false;
                 }
             }
