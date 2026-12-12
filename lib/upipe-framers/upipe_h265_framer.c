@@ -622,17 +622,23 @@ upipe_h265f_stream_parse_short_term_ref_pic_set(struct ubuf_block_stream *s,
             int k = num_negative_pics[ref_idx] + j;
             int d_poc = delta_poc[ref_idx][k] + delta_rps;
             if (d_poc < 0 && use_delta_flag[k]) {
+                if ((uint32_t)i >= max_dec_pic_buffering_1)
+                    return false;
                 delta_poc_s0[i] = d_poc;
                 used_by_curr_pic_s0[i++] = used_by_curr_pic_flag[k];
             }
         }
         if (delta_rps < 0 && use_delta_flag[num_delta_pocs]) {
+            if ((uint32_t)i >= max_dec_pic_buffering_1)
+                return false;
             delta_poc_s0[i] = delta_rps;
             used_by_curr_pic_s0[i++] = used_by_curr_pic_flag[num_delta_pocs];
         }
         for (int j = 0; j < num_negative_pics[ref_idx]; j++) {
             int d_poc = delta_poc[ref_idx][j] + delta_rps;
             if (d_poc < 0 && use_delta_flag[j]) {
+                if ((uint32_t)i >= max_dec_pic_buffering_1)
+                    return false;
                 delta_poc_s0[i] = d_poc;
                 used_by_curr_pic_s0[i++] = used_by_curr_pic_flag[j];
             }
@@ -646,11 +652,15 @@ upipe_h265f_stream_parse_short_term_ref_pic_set(struct ubuf_block_stream *s,
         for (int j = num_negative_pics[ref_idx] - 1; j >= 0; j--) {
             int d_poc = delta_poc[ref_idx][j] + delta_rps;
             if (d_poc > 0 && use_delta_flag[j]) {
+                if (num_negative_pics[idx] + i >= max_dec_pic_buffering_1)
+                    return false;
                 delta_poc_s1[i] = d_poc;
                 used_by_curr_pic_s1[i++] = used_by_curr_pic_flag[j];
             }
         }
         if (delta_rps > 0 && use_delta_flag[num_delta_pocs]) {
+            if (num_negative_pics[idx] + i >= max_dec_pic_buffering_1)
+                return false;
             delta_poc_s1[i] = delta_rps;
             used_by_curr_pic_s1[i++] = used_by_curr_pic_flag[num_delta_pocs];
         }
@@ -658,6 +668,8 @@ upipe_h265f_stream_parse_short_term_ref_pic_set(struct ubuf_block_stream *s,
             int k = num_negative_pics[ref_idx] + j;
             int d_poc = delta_poc[ref_idx][k] + delta_rps;
             if (d_poc > 0 && use_delta_flag[k]) {
+                if (num_negative_pics[idx] + i >= max_dec_pic_buffering_1)
+                    return false;
                 delta_poc_s1[i] = d_poc;
                 used_by_curr_pic_s1[i++] = used_by_curr_pic_flag[k];
             }
