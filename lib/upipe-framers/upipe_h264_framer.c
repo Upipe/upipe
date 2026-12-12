@@ -2189,6 +2189,9 @@ static void upipe_h264f_end_annexb(struct upipe *upipe, struct upump **upump_p)
             upipe_warn(upipe, "discarding non-sync data");
             upipe_h264f_consume_uref_stream(upipe, upipe_h264f->au_size);
             upipe_h264f->au_size = 0;
+            upipe_h264f->au_nal_units = 0;
+            upipe_h264f->au_vcl_offset = -1;
+            upipe_h264f->au_slice = false;
         }
         upipe_h264f_sync_acquired(upipe);
         return;
@@ -2230,6 +2233,9 @@ static void upipe_h264f_end_annexb(struct upipe *upipe, struct upump **upump_p)
                 upipe_dbg(upipe, "discarding early slice data");
             upipe_h264f_consume_uref_stream(upipe, upipe_h264f->au_size);
             upipe_h264f->au_size = 0;
+            upipe_h264f->au_nal_units = 0;
+            upipe_h264f->au_vcl_offset = -1;
+            upipe_h264f->au_slice = false;
             return;
         }
         if (last_nal_type == H264NAL_TYPE_IDR) {
@@ -2243,6 +2249,9 @@ static void upipe_h264f_end_annexb(struct upipe *upipe, struct upump **upump_p)
         upipe_warn(upipe, "discarding non-slice data due to discontinuity");
         upipe_h264f_consume_uref_stream(upipe, upipe_h264f->au_size);
         upipe_h264f->au_size = 0;
+        upipe_h264f->au_nal_units = 0;
+        upipe_h264f->au_vcl_offset = -1;
+        upipe_h264f->au_slice = false;
         return;
     }
 
