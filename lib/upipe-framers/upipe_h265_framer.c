@@ -2613,9 +2613,12 @@ static bool upipe_h265f_find(struct upipe *upipe,
             upipe_h265f->scan_context = (upipe_h265f->scan_context << 8) | junk;
 
             /* retrieve the octet preceding the start code, if it exists */
+            /* a start code at the start of the stream has no octet before
+             * it (a negative offset would read from the end) */
             if (p <= buffer + 6 &&
-                !ubase_check(uref_block_extract(upipe_h265f->next_uref,
-                                    upipe_h265f->au_size - 6, 1, prev_p)))
+                (upipe_h265f->au_size < 6 ||
+                 !ubase_check(uref_block_extract(upipe_h265f->next_uref,
+                                    upipe_h265f->au_size - 6, 1, prev_p))))
                 *prev_p = 0xff;
             return true;
         }

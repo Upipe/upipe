@@ -2393,9 +2393,12 @@ static bool upipe_h264f_find(struct upipe *upipe,
         if ((upipe_h264f->scan_context & 0xffffff00) == 0x100) {
             *start_p = upipe_h264f->scan_context & 0xff;
             upipe_h264f->au_size += p - buffer;
+            /* a start code at the start of the stream has no octet before
+             * it (a negative offset would read from the end) */
             if (p <= buffer + 5 &&
-                !ubase_check(uref_block_extract(upipe_h264f->next_uref,
-                                    upipe_h264f->au_size - 5, 1, prev_p)))
+                (upipe_h264f->au_size < 5 ||
+                 !ubase_check(uref_block_extract(upipe_h264f->next_uref,
+                                    upipe_h264f->au_size - 5, 1, prev_p))))
                 *prev_p = 0xff;
             return true;
         }
