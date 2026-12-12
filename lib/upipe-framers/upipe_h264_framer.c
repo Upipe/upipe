@@ -459,6 +459,9 @@ static bool upipe_h264f_activate_sps(struct upipe *upipe, uint32_t sps_id)
         return true;
     if (unlikely(upipe_h264f->sps[sps_id] == NULL))
         return false;
+    /* the SPS fields are overwritten below: if this SPS is invalid, no SPS
+     * is active any more */
+    upipe_h264f->active_sps = -1;
 
     struct uref *flow_def = upipe_h264f_alloc_flow_def_attr(upipe);
     if (unlikely(flow_def == NULL)) {
@@ -668,7 +671,8 @@ static bool upipe_h264f_activate_sps(struct upipe *upipe, uint32_t sps_id)
 
     /* Skip i_log2_max_frame_num */
     upipe_h264f->log2_max_frame_num = 4 + upipe_h26xf_stream_ue(s);
-    if (upipe_h264f->log2_max_frame_num > 16) {
+    if (upipe_h264f->log2_max_frame_num > 16 ||
+        upipe_h264f->log2_max_frame_num < 4) {
         upipe_err_va(upipe, "invalid log2_max_frame_num %"PRIu32,
                      upipe_h264f->log2_max_frame_num);
         upipe_h264f->log2_max_frame_num = 0;
@@ -680,7 +684,8 @@ static bool upipe_h264f_activate_sps(struct upipe *upipe, uint32_t sps_id)
     upipe_h264f->poc_type = upipe_h26xf_stream_ue(s);
     if (!upipe_h264f->poc_type) {
         upipe_h264f->log2_max_poc_lsb = 4 + upipe_h26xf_stream_ue(s);
-        if (upipe_h264f->log2_max_poc_lsb > 16) {
+        if (upipe_h264f->log2_max_poc_lsb > 16 ||
+            upipe_h264f->log2_max_poc_lsb < 4) {
             upipe_err_va(upipe, "invalid log2_max_poc_lsb %"PRIu32,
                          upipe_h264f->log2_max_poc_lsb);
             upipe_h264f->log2_max_poc_lsb = 0;
