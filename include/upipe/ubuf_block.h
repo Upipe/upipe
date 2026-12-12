@@ -125,9 +125,20 @@ static inline struct ubuf *ubuf_block_get(struct ubuf *ubuf, int *offset_p,
 
     while (*offset_p >= block->size) {
         *offset_p -= block->size;
-        ubuf = block->next_ubuf;
-        if (unlikely(ubuf == NULL))
+        if (unlikely(block->next_ubuf == NULL)) {
+            /* cache the last segment too: reads at the end of a growing block
+             * (a framer waiting for more data) would otherwise walk every
+             * segment appended since the last successful read again,
+             * quadratic with empty segments (only for an offset from the
+             * start: an out of range negative offset walks from nowhere) */
+            if (saved_offset >= 0) {
+                head_block->cached_ubuf = ubuf;
+                head_block->cached_offset =
+                    saved_offset - *offset_p - block->size;
+            }
             return NULL;
+        }
+        ubuf = block->next_ubuf;
         block = ubuf_block_from_ubuf(ubuf);
     }
 
