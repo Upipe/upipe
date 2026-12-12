@@ -275,6 +275,7 @@ static struct upipe *upipe_mpgvf_alloc(struct upipe_mgr *mgr,
     upipe_mpgvf->last_temporal_reference = -1;
     upipe_mpgvf->got_discontinuity = false;
     upipe_mpgvf->low_delay = false;
+    upipe_mpgvf->progressive_sequence = false;
     upipe_mpgvf->fps.num = 0;
     upipe_mpgvf->field_number = 0;
     upipe_mpgvf->scan_context = UINT32_MAX;
