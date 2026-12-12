@@ -2152,9 +2152,10 @@ static void upipe_h264f_output_annexb(struct upipe *upipe,
     if (uref == NULL)
         return;
 
-    if (unlikely(upipe_h264f->flow_def_requested == NULL))
+    if (unlikely(upipe_h264f->flow_def_requested == NULL)) {
+        uref_free(upipe_h264f->uref_output);
         upipe_h264f->uref_output = uref;
-    else
+    } else
         upipe_h264f_output_au(upipe, uref, upump_p);
 }
 
