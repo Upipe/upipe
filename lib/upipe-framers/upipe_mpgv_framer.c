@@ -936,7 +936,7 @@ static void upipe_mpgvf_handle_global(struct upipe *upipe)
                                            &p, &size)))
         return;
 
-    if (unlikely(p[0] || p[1] || p[2] != 1)) {
+    if (unlikely(size < 4 || p[0] || p[1] || p[2] != 1)) {
         upipe_warn(upipe, "invalid global headers");
         return;
     }
@@ -954,6 +954,8 @@ static void upipe_mpgvf_handle_global(struct upipe *upipe)
         }
 
         if (p[3] == MP2VSEQ_START_CODE) {
+            if (upipe_mpgvf->sequence_header != NULL)
+                ubuf_free(upipe_mpgvf->sequence_header);
             upipe_mpgvf->sequence_header =
                 ubuf_block_alloc_from_opaque(upipe_mpgvf->ubuf_mgr, p, r - p);
             if (unlikely(upipe_mpgvf->sequence_header == NULL)) {
@@ -963,6 +965,8 @@ static void upipe_mpgvf_handle_global(struct upipe *upipe)
         } else if (p[3] == MP2VX_START_CODE && r - p > 4) {
             switch (mp2vxst_get_id(p[4])) {
                 case MP2VX_ID_SEQX:
+                    if (upipe_mpgvf->sequence_ext != NULL)
+                        ubuf_free(upipe_mpgvf->sequence_ext);
                     upipe_mpgvf->sequence_ext =
                         ubuf_block_alloc_from_opaque(upipe_mpgvf->ubuf_mgr,
                                                      p, r - p);
@@ -973,6 +977,8 @@ static void upipe_mpgvf_handle_global(struct upipe *upipe)
                     break;
 
                 case MP2VX_ID_SEQDX:
+                    if (upipe_mpgvf->sequence_display != NULL)
+                        ubuf_free(upipe_mpgvf->sequence_display);
                     upipe_mpgvf->sequence_display =
                         ubuf_block_alloc_from_opaque(upipe_mpgvf->ubuf_mgr,
                                                      p, r - p);
@@ -989,7 +995,8 @@ static void upipe_mpgvf_handle_global(struct upipe *upipe)
         p = r;
     }
 
-    if (!upipe_mpgvf_parse_sequence(upipe))
+    if (upipe_mpgvf->sequence_header == NULL ||
+        !upipe_mpgvf_parse_sequence(upipe))
         upipe_warn(upipe, "invalid global headers");
 }
 
