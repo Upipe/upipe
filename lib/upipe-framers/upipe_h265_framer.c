@@ -2672,6 +2672,7 @@ static void upipe_h265f_work_annexb(struct upipe *upipe, struct upump **upump_p)
 static bool upipe_h265f_work_nalu(struct upipe *upipe, struct uref *uref,
                                   struct upump **upump_p)
 {
+    struct upipe_h265f *upipe_h265f = upipe_h265f_from_upipe(upipe);
     uint64_t nal_units = 0;
     uint64_t nal_offset = 0;
     uint64_t nal_size = 0;
@@ -2702,6 +2703,19 @@ static bool upipe_h265f_work_nalu(struct upipe *upipe, struct uref *uref,
     }
 
     UBASE_RETURN(uref_block_set_header_size(uref, vcl_offset))
+
+    if (unlikely(upipe_h265f->flow_def_requested == NULL)) {
+        /* the output format is not known yet: hold the access unit like
+         * the annex B path, or drop it if there are no parameter sets */
+        if (upipe_h265f->flow_def_attr == NULL) {
+            upipe_warn(upipe, "discarding data without VPS/SPS/PPS");
+            uref_free(uref);
+        } else {
+            uref_free(upipe_h265f->uref_output);
+            upipe_h265f->uref_output = uref;
+        }
+        return true;
+    }
 
     upipe_h265f_output_au(upipe, uref, upump_p);
     return true;
@@ -2787,6 +2801,19 @@ static bool upipe_h265f_work_length(struct upipe *upipe, struct uref *uref,
     }
 
     UBASE_RETURN(uref_block_set_header_size(uref, vcl_offset))
+
+    if (unlikely(upipe_h265f->flow_def_requested == NULL)) {
+        /* the output format is not known yet: hold the access unit like
+         * the annex B path, or drop it if there are no parameter sets */
+        if (upipe_h265f->flow_def_attr == NULL) {
+            upipe_warn(upipe, "discarding data without VPS/SPS/PPS");
+            uref_free(uref);
+        } else {
+            uref_free(upipe_h265f->uref_output);
+            upipe_h265f->uref_output = uref;
+        }
+        return true;
+    }
 
     upipe_h265f_output_au(upipe, uref, upump_p);
     return true;

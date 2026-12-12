@@ -2512,6 +2512,7 @@ static void upipe_h264f_prepare_raw(struct upipe *upipe, struct uref *uref)
 static bool upipe_h264f_work_nalu(struct upipe *upipe, struct uref *uref,
                                   struct upump **upump_p)
 {
+    struct upipe_h264f *upipe_h264f = upipe_h264f_from_upipe(upipe);
     uint64_t nal_units = 0;
     uint64_t nal_offset = 0;
     uint64_t nal_size = 0;
@@ -2539,6 +2540,19 @@ static bool upipe_h264f_work_nalu(struct upipe *upipe, struct uref *uref,
     UBASE_RETURN(uref_block_set_header_size(uref, vcl_offset))
 
     upipe_h264f_prepare_raw(upipe, uref);
+    if (unlikely(upipe_h264f->flow_def_requested == NULL)) {
+        /* the output format is not known yet: hold the access unit like
+         * the annex B path, or drop it if there are no parameter sets */
+        if (upipe_h264f->flow_def_attr == NULL) {
+            upipe_warn(upipe, "discarding data without SPS/PPS");
+            uref_free(uref);
+        } else {
+            uref_free(upipe_h264f->uref_output);
+            upipe_h264f->uref_output = uref;
+        }
+        return true;
+    }
+
     upipe_h264f_output_au(upipe, uref, upump_p);
     return true;
 }
@@ -2640,6 +2654,19 @@ static bool upipe_h264f_work_length(struct upipe *upipe, struct uref *uref,
     UBASE_RETURN(uref_block_set_header_size(uref, vcl_offset))
 
     upipe_h264f_prepare_raw(upipe, uref);
+    if (unlikely(upipe_h264f->flow_def_requested == NULL)) {
+        /* the output format is not known yet: hold the access unit like
+         * the annex B path, or drop it if there are no parameter sets */
+        if (upipe_h264f->flow_def_attr == NULL) {
+            upipe_warn(upipe, "discarding data without SPS/PPS");
+            uref_free(uref);
+        } else {
+            uref_free(upipe_h264f->uref_output);
+            upipe_h264f->uref_output = uref;
+        }
+        return true;
+    }
+
     upipe_h264f_output_au(upipe, uref, upump_p);
     return true;
 }
