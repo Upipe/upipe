@@ -1481,10 +1481,8 @@ static int upipe_mpgaf_decaps_frame(struct upipe *upipe, struct uref *uref)
 
     struct ubuf *ubuf = upipe_mpgaf_extract_latm(upipe, uref);
 
-    if (unlikely(ubuf == NULL)) {
-        uref_free(uref);
+    if (unlikely(ubuf == NULL))
         return UBASE_ERR_INVALID;
-    }
     uref_attach_ubuf(uref, ubuf);
     return UBASE_ERR_NONE;
 }
