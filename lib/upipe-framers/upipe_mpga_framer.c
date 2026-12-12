@@ -296,6 +296,7 @@ static struct upipe *upipe_mpgaf_alloc(struct upipe_mgr *mgr,
     upipe_mpgaf->asc_frame_length = false;
     upipe_mpgaf->samplerate_idx = upipe_mpgaf->base_samplerate_idx = 0;
     upipe_mpgaf->samplerate = upipe_mpgaf->base_samplerate = 0;
+    upipe_mpgaf->samples = 0;
     upipe_mpgaf->frame_length_type = 0;
     upipe_mpgaf->octetrate = 1000; /* at least 8kb/s for AAC streams */
     upipe_mpgaf->octetrate_changes = 0;
@@ -1014,6 +1015,11 @@ static bool upipe_mpgaf_handle_latm(struct upipe *upipe, struct ubuf *ubuf,
 
     upipe_mpgaf->latm_header_size = ubuf_block_stream_position(&s);
     ubuf_block_stream_clean(&s);
+
+    if (unlikely(!upipe_mpgaf->samplerate || !upipe_mpgaf->samples)) {
+        upipe_warn(upipe, "invalid sample rate or frame length");
+        return false;
+    }
 
     if (same_stream_mux)
         return true;
@@ -1736,6 +1742,12 @@ static bool upipe_mpgaf_work_raw(struct upipe *upipe, struct uref *uref,
 
     if (upipe_mpgaf->encaps_input == UREF_MPGA_ENCAPS_LATM &&
         !upipe_mpgaf_handle_latm(upipe, uref->ubuf, 0, size)) {
+        uref_free(uref);
+        return true;
+    }
+
+    if (unlikely(!upipe_mpgaf->samplerate || !upipe_mpgaf->samples)) {
+        upipe_warn(upipe, "invalid sample rate or frame length");
         uref_free(uref);
         return true;
     }
