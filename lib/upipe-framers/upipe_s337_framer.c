@@ -226,6 +226,13 @@ static int upipe_s337f_handle(struct upipe *upipe, struct uref *uref, ssize_t sy
         return UBASE_ERR_INVALID;
     }
 
+    if (out_size < 2) {
+        /* too short to hold the Pa/Pb/Pc/Pd burst preamble */
+        upipe_warn(upipe, "dropping truncated s337 frame");
+        upipe_s337f->buffered_samples = 0;
+        return UBASE_ERR_INVALID;
+    }
+
     /* map current uref until sync word */
     const int32_t *in32;
     if (!ubase_check(uref_sound_read_int32_t(uref, 0, sync_pos, &in32, 1))) {
