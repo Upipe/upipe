@@ -2607,6 +2607,10 @@ static bool upipe_h265f_find(struct upipe *upipe,
                 return false;
             }
             upipe_h265f->au_size++;
+            /* the scan resumes after the second octet of the NAL header:
+             * feed it, or a first octet of 0 followed by 00 01 reads as a
+             * start code */
+            upipe_h265f->scan_context = (upipe_h265f->scan_context << 8) | junk;
 
             /* retrieve the octet preceding the start code, if it exists */
             if (p <= buffer + 6 &&
