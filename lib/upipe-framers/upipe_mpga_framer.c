@@ -296,6 +296,7 @@ static struct upipe *upipe_mpgaf_alloc(struct upipe_mgr *mgr,
     upipe_mpgaf->asc_frame_length = false;
     upipe_mpgaf->samplerate_idx = upipe_mpgaf->base_samplerate_idx = 0;
     upipe_mpgaf->samplerate = upipe_mpgaf->base_samplerate = 0;
+    upipe_mpgaf->samples = 0;
     upipe_mpgaf->frame_length_type = 0;
     upipe_mpgaf->octetrate = 1000; /* at least 8kb/s for AAC streams */
     upipe_mpgaf->octetrate_changes = 0;
@@ -984,6 +985,7 @@ static bool upipe_mpgaf_handle_latm(struct upipe *upipe, struct ubuf *ubuf,
     if (same_stream_mux) {
         if (upipe_mpgaf->flow_def_attr == NULL) {
             upipe_warn(upipe, "discarding payload without configuration");
+            ubuf_block_stream_clean(&s);
             return false;
         }
     } else if (!upipe_mpgaf_handle_latm_config(upipe, &s)) {
@@ -1013,6 +1015,11 @@ static bool upipe_mpgaf_handle_latm(struct upipe *upipe, struct ubuf *ubuf,
 
     upipe_mpgaf->latm_header_size = ubuf_block_stream_position(&s);
     ubuf_block_stream_clean(&s);
+
+    if (unlikely(!upipe_mpgaf->samplerate || !upipe_mpgaf->samples)) {
+        upipe_warn(upipe, "invalid sample rate or frame length");
+        return false;
+    }
 
     if (same_stream_mux)
         return true;
@@ -1121,6 +1128,22 @@ static void upipe_mpgaf_build_asc_samplerate(struct ubits *bw,
         ubits_put(bw, 24, samplerate);
 }
 
+/** @internal @This builds an AudioSpecificConfig audio object type, with
+ * the escape for types from 32.
+ *
+ * @param bw pointer to ubits structure
+ * @param aot audio object type
+ */
+static void upipe_mpgaf_build_asc_aot(struct ubits *bw, uint16_t aot)
+{
+    if (aot < 31) {
+        ubits_put(bw, 5, aot);
+        return;
+    }
+    ubits_put(bw, 5, 31);
+    ubits_put(bw, 6, (aot - 32) & 0x3f);
+}
+
 /** @internal @This builds the global headers of the flow definition packet.
  *
  * @param upipe description structure of the pipe
@@ -1131,7 +1154,7 @@ static void upipe_mpgaf_build_asc(struct upipe *upipe, struct ubits *bw)
     struct upipe_mpgaf *upipe_mpgaf = upipe_mpgaf_from_upipe(upipe);
 
     /* AudioSpecificConfig */
-    ubits_put(bw, 5, upipe_mpgaf->asc_aot);
+    upipe_mpgaf_build_asc_aot(bw, upipe_mpgaf->asc_aot);
     upipe_mpgaf_build_asc_samplerate(bw, upipe_mpgaf->base_samplerate_idx,
                                      upipe_mpgaf->base_samplerate);
     ubits_put(bw, 4, upipe_mpgaf->channels);
@@ -1140,7 +1163,7 @@ static void upipe_mpgaf_build_asc(struct upipe *upipe, struct ubits *bw)
         upipe_mpgaf->asc_aot == ASC_TYPE_PS) {
         upipe_mpgaf_build_asc_samplerate(bw, upipe_mpgaf->samplerate_idx,
                                          upipe_mpgaf->samplerate);
-        ubits_put(bw, 5, upipe_mpgaf->asc_base_aot);
+        upipe_mpgaf_build_asc_aot(bw, upipe_mpgaf->asc_base_aot);
     }
 
     /* GASpecificConfig */
@@ -1480,10 +1503,8 @@ static int upipe_mpgaf_decaps_frame(struct upipe *upipe, struct uref *uref)
 
     struct ubuf *ubuf = upipe_mpgaf_extract_latm(upipe, uref);
 
-    if (unlikely(ubuf == NULL)) {
-        uref_free(uref);
+    if (unlikely(ubuf == NULL))
         return UBASE_ERR_INVALID;
-    }
     uref_attach_ubuf(uref, ubuf);
     return UBASE_ERR_NONE;
 }
@@ -1692,6 +1713,7 @@ static void upipe_mpgaf_work(struct upipe *upipe, struct upump **upump_p)
         upipe_mpgaf->next_frame_size = -1;
 
         if (unlikely(upipe_mpgaf->flow_def_requested == NULL)) {
+            uref_free(upipe_mpgaf->uref_output);
             upipe_mpgaf->uref_output = uref;
             return;
         }
@@ -1720,8 +1742,16 @@ static bool upipe_mpgaf_work_raw(struct upipe *upipe, struct uref *uref,
     }
 
     if (upipe_mpgaf->encaps_input == UREF_MPGA_ENCAPS_LATM &&
-        !upipe_mpgaf_handle_latm(upipe, uref->ubuf, 0, size))
+        !upipe_mpgaf_handle_latm(upipe, uref->ubuf, 0, size)) {
+        uref_free(uref);
         return true;
+    }
+
+    if (unlikely(!upipe_mpgaf->samplerate || !upipe_mpgaf->samples)) {
+        upipe_warn(upipe, "invalid sample rate or frame length");
+        uref_free(uref);
+        return true;
+    }
 
     if (unlikely(!upipe_mpgaf->acquired)) {
         upipe_mpgaf_sync_acquired(upipe);
