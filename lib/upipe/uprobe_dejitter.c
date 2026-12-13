@@ -57,6 +57,33 @@
 /** debug print periodicity */
 #define PRINT_PERIODICITY (60 * UCLOCK_FREQ)
 
+/** @internal @This scales a duration of the stream clock to the system
+ * clock at the current drift rate, starting from the system time of the
+ * last clock ref including its fraction of a tick.
+ *
+ * @param uprobe_dejitter pointer to the private structure
+ * @param prog_delta duration since the last clock ref, in stream ticks
+ * @param rem_p filled with the fraction of a tick left over, in units of
+ * 1/drift_rate.den (may be NULL)
+ * @return the duration in system ticks, rounded down
+ */
+static int64_t uprobe_dejitter_scale(struct uprobe_dejitter *uprobe_dejitter,
+                                     int64_t prog_delta, int64_t *rem_p)
+{
+    int64_t den = uprobe_dejitter->drift_rate.den;
+    int64_t scaled = prog_delta * uprobe_dejitter->drift_rate.num +
+                     uprobe_dejitter->last_cr_rem;
+    int64_t q = scaled / den;
+    int64_t r = scaled % den;
+    if (r < 0) {
+        q--;
+        r += den;
+    }
+    if (rem_p != NULL)
+        *rem_p = r;
+    return q;
+}
+
 /** @internal @This catches clock_ref events thrown by pipes.
  *
  * @param uprobe pointer to probe
@@ -125,21 +152,26 @@ static int uprobe_dejitter_clock_ref(struct uprobe *uprobe, struct upipe *upipe,
     if (uprobe_dejitter->offset_count == 1) {
         uprobe_dejitter->last_cr_prog = cr_prog;
         uprobe_dejitter->last_cr_sys = cr_prog + wanted_offset;
+        uprobe_dejitter->last_cr_rem = 0;
         uprobe_dejitter->drift_rate.num =
             uprobe_dejitter->drift_rate.den = 1;
     }
 
-    /* phase-locked loop */
+    /* phase-locked loop; the fraction of a tick is carried over, or the
+     * system clock would lose up to a tick at every clock ref whenever the
+     * drift rate is not 1 */
+    int64_t real_cr_rem;
     uint64_t real_cr_sys = uprobe_dejitter->last_cr_sys +
-                           (cr_prog - uprobe_dejitter->last_cr_prog) *
-                           uprobe_dejitter->drift_rate.num /
-                           uprobe_dejitter->drift_rate.den;
+        uprobe_dejitter_scale(uprobe_dejitter,
+            (int64_t)cr_prog - (int64_t)uprobe_dejitter->last_cr_prog,
+            &real_cr_rem);
     int64_t real_offset = (int64_t)real_cr_sys - (int64_t)cr_prog;
     int64_t error_offset = real_offset - wanted_offset;
 
     if (uprobe_dejitter->offset_count > 1) {
         uprobe_dejitter->last_cr_prog = cr_prog;
         uprobe_dejitter->last_cr_sys = real_cr_sys;
+        uprobe_dejitter->last_cr_rem = real_cr_rem;
         struct urational drift_rate;
         drift_rate.num = uprobe_dejitter->drift_rate.num * UCLOCK_FREQ /
                          uprobe_dejitter->drift_rate.den;
@@ -173,11 +205,16 @@ static int uprobe_dejitter_clock_ref(struct uprobe *uprobe, struct upipe *upipe,
         urational_simplify(&drift_rate);
 
         if (drift_rate.num != uprobe_dejitter->drift_rate.num ||
-            drift_rate.den != uprobe_dejitter->drift_rate.den)
+            drift_rate.den != uprobe_dejitter->drift_rate.den) {
             upipe_dbg_va(upipe, "changing drift rate from %f to %f",
                          (double)uprobe_dejitter->drift_rate.num /
                          uprobe_dejitter->drift_rate.den,
                          (double)drift_rate.num / drift_rate.den);
+            /* rounded down: loses under a tick per change of rate */
+            uprobe_dejitter->last_cr_rem = uprobe_dejitter->last_cr_rem *
+                (int64_t)drift_rate.den /
+                (int64_t)uprobe_dejitter->drift_rate.den;
+        }
         uprobe_dejitter->drift_rate = drift_rate;
     }
 
@@ -223,10 +260,9 @@ static int uprobe_dejitter_clock_ts(struct uprobe *uprobe, struct upipe *upipe,
     if (type == UREF_DATE_NONE)
         return UBASE_ERR_INVALID;
 
-    uint64_t date_sys = (int64_t)uprobe_dejitter->last_cr_sys +
-        ((int64_t)date - (int64_t)uprobe_dejitter->last_cr_prog) *
-        uprobe_dejitter->drift_rate.num /
-        (int64_t)uprobe_dejitter->drift_rate.den;
+    uint64_t date_sys = uprobe_dejitter->last_cr_sys +
+        uprobe_dejitter_scale(uprobe_dejitter,
+            (int64_t)date - (int64_t)uprobe_dejitter->last_cr_prog, NULL);
     uref_clock_set_date_sys(uref, date_sys, type);
     uref_clock_set_rate(uref, uprobe_dejitter->drift_rate);
     return UBASE_ERR_NONE;
@@ -316,6 +352,7 @@ struct uprobe *uprobe_dejitter_init(struct uprobe_dejitter *uprobe_dejitter,
     assert(uprobe_dejitter != NULL);
     struct uprobe *uprobe = uprobe_dejitter_to_uprobe(uprobe_dejitter);
     uprobe_dejitter->drift_rate.num = uprobe_dejitter->drift_rate.den = 1;
+    uprobe_dejitter->last_cr_rem = 0;
     uprobe_dejitter->last_print = 0;
     uprobe_dejitter->minimum_deviation = 0;
     uprobe_dejitter_set(uprobe, enabled, deviation);
