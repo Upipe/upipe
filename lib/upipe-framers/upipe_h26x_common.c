@@ -255,7 +255,11 @@ static int upipe_h26xf_encaps_nal(struct uref *uref,
                  !ubase_check(ubuf_block_size(insert, &encaps_size))))
         return UBASE_ERR_ALLOC;
 
-    UBASE_RETURN(uref_block_insert(uref, nal_offset, insert))
+    int err = uref_block_insert(uref, nal_offset, insert);
+    if (unlikely(!ubase_check(err))) {
+        ubuf_free(insert);
+        return err;
+    }
     *nal_size_p += encaps_size;
     *nal_offset_correction_p += encaps_size;
     return UBASE_ERR_NONE;

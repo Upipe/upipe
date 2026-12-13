@@ -459,6 +459,10 @@ static bool upipe_h264f_activate_sps(struct upipe *upipe, uint32_t sps_id)
         return true;
     if (unlikely(upipe_h264f->sps[sps_id] == NULL))
         return false;
+    /* the SPS fields are overwritten below: if this SPS is invalid, no SPS
+     * is active any more, and the active PPS must be activated again */
+    upipe_h264f->active_sps = -1;
+    upipe_h264f->active_pps = -1;
 
     struct uref *flow_def = upipe_h264f_alloc_flow_def_attr(upipe);
     if (unlikely(flow_def == NULL)) {
@@ -668,7 +672,8 @@ static bool upipe_h264f_activate_sps(struct upipe *upipe, uint32_t sps_id)
 
     /* Skip i_log2_max_frame_num */
     upipe_h264f->log2_max_frame_num = 4 + upipe_h26xf_stream_ue(s);
-    if (upipe_h264f->log2_max_frame_num > 16) {
+    if (upipe_h264f->log2_max_frame_num > 16 ||
+        upipe_h264f->log2_max_frame_num < 4) {
         upipe_err_va(upipe, "invalid log2_max_frame_num %"PRIu32,
                      upipe_h264f->log2_max_frame_num);
         upipe_h264f->log2_max_frame_num = 0;
@@ -680,7 +685,8 @@ static bool upipe_h264f_activate_sps(struct upipe *upipe, uint32_t sps_id)
     upipe_h264f->poc_type = upipe_h26xf_stream_ue(s);
     if (!upipe_h264f->poc_type) {
         upipe_h264f->log2_max_poc_lsb = 4 + upipe_h26xf_stream_ue(s);
-        if (upipe_h264f->log2_max_poc_lsb > 16) {
+        if (upipe_h264f->log2_max_poc_lsb > 16 ||
+            upipe_h264f->log2_max_poc_lsb < 4) {
             upipe_err_va(upipe, "invalid log2_max_poc_lsb %"PRIu32,
                          upipe_h264f->log2_max_poc_lsb);
             upipe_h264f->log2_max_poc_lsb = 0;
@@ -1096,8 +1102,10 @@ static int upipe_h264f_handle_sps(struct upipe *upipe, struct ubuf *ubuf,
     }
 
     if (upipe_h264f->active_sps == sps_id &&
-        !ubase_check(ubuf_block_equal(upipe_h264f->sps[sps_id], ubuf)))
+        !ubase_check(ubuf_block_equal(upipe_h264f->sps[sps_id], ubuf))) {
         upipe_h264f->active_sps = -1;
+        upipe_h264f->active_pps = -1;
+    }
 
     if (upipe_h264f->sps[sps_id] != NULL)
         ubuf_free(upipe_h264f->sps[sps_id]);
@@ -2066,6 +2074,10 @@ static struct uref *upipe_h264f_prepare_annexb(struct upipe *upipe)
         upipe_throw_fatal(upipe, UBASE_ERR_ALLOC);
         return NULL;
     }
+    /* the stream head keeps the NAL offsets of earlier, longer access units:
+     * drop those past the NALs recorded for this one */
+    for (uint64_t i = upipe_h264f->au_nal_units;
+         ubase_check(uref_h26x_delete_nal_offset(uref, i)); i++);
     upipe_h264f->au_nal_units = 0;
 
     int err = upipe_h264f_prepare_au(upipe, uref);
@@ -2140,9 +2152,10 @@ static void upipe_h264f_output_annexb(struct upipe *upipe,
     if (uref == NULL)
         return;
 
-    if (unlikely(upipe_h264f->flow_def_requested == NULL))
+    if (unlikely(upipe_h264f->flow_def_requested == NULL)) {
+        uref_free(upipe_h264f->uref_output);
         upipe_h264f->uref_output = uref;
-    else
+    } else
         upipe_h264f_output_au(upipe, uref, upump_p);
 }
 
@@ -2177,6 +2190,9 @@ static void upipe_h264f_end_annexb(struct upipe *upipe, struct upump **upump_p)
             upipe_warn(upipe, "discarding non-sync data");
             upipe_h264f_consume_uref_stream(upipe, upipe_h264f->au_size);
             upipe_h264f->au_size = 0;
+            upipe_h264f->au_nal_units = 0;
+            upipe_h264f->au_vcl_offset = -1;
+            upipe_h264f->au_slice = false;
         }
         upipe_h264f_sync_acquired(upipe);
         return;
@@ -2218,6 +2234,9 @@ static void upipe_h264f_end_annexb(struct upipe *upipe, struct upump **upump_p)
                 upipe_dbg(upipe, "discarding early slice data");
             upipe_h264f_consume_uref_stream(upipe, upipe_h264f->au_size);
             upipe_h264f->au_size = 0;
+            upipe_h264f->au_nal_units = 0;
+            upipe_h264f->au_vcl_offset = -1;
+            upipe_h264f->au_slice = false;
             return;
         }
         if (last_nal_type == H264NAL_TYPE_IDR) {
@@ -2231,6 +2250,9 @@ static void upipe_h264f_end_annexb(struct upipe *upipe, struct upump **upump_p)
         upipe_warn(upipe, "discarding non-slice data due to discontinuity");
         upipe_h264f_consume_uref_stream(upipe, upipe_h264f->au_size);
         upipe_h264f->au_size = 0;
+        upipe_h264f->au_nal_units = 0;
+        upipe_h264f->au_vcl_offset = -1;
+        upipe_h264f->au_slice = false;
         return;
     }
 
@@ -2372,9 +2394,12 @@ static bool upipe_h264f_find(struct upipe *upipe,
         if ((upipe_h264f->scan_context & 0xffffff00) == 0x100) {
             *start_p = upipe_h264f->scan_context & 0xff;
             upipe_h264f->au_size += p - buffer;
+            /* a start code at the start of the stream has no octet before
+             * it (a negative offset would read from the end) */
             if (p <= buffer + 5 &&
-                !ubase_check(uref_block_extract(upipe_h264f->next_uref,
-                                    upipe_h264f->au_size - 5, 1, prev_p)))
+                (upipe_h264f->au_size < 5 ||
+                 !ubase_check(uref_block_extract(upipe_h264f->next_uref,
+                                    upipe_h264f->au_size - 5, 1, prev_p))))
                 *prev_p = 0xff;
             return true;
         }
@@ -2508,6 +2533,7 @@ static void upipe_h264f_prepare_raw(struct upipe *upipe, struct uref *uref)
 static bool upipe_h264f_work_nalu(struct upipe *upipe, struct uref *uref,
                                   struct upump **upump_p)
 {
+    struct upipe_h264f *upipe_h264f = upipe_h264f_from_upipe(upipe);
     uint64_t nal_units = 0;
     uint64_t nal_offset = 0;
     uint64_t nal_size = 0;
@@ -2535,6 +2561,19 @@ static bool upipe_h264f_work_nalu(struct upipe *upipe, struct uref *uref,
     UBASE_RETURN(uref_block_set_header_size(uref, vcl_offset))
 
     upipe_h264f_prepare_raw(upipe, uref);
+    if (unlikely(upipe_h264f->flow_def_requested == NULL)) {
+        /* the output format is not known yet: hold the access unit like
+         * the annex B path, or drop it if there are no parameter sets */
+        if (upipe_h264f->flow_def_attr == NULL) {
+            upipe_warn(upipe, "discarding data without SPS/PPS");
+            uref_free(uref);
+        } else {
+            uref_free(upipe_h264f->uref_output);
+            upipe_h264f->uref_output = uref;
+        }
+        return true;
+    }
+
     upipe_h264f_output_au(upipe, uref, upump_p);
     return true;
 }
@@ -2636,6 +2675,19 @@ static bool upipe_h264f_work_length(struct upipe *upipe, struct uref *uref,
     UBASE_RETURN(uref_block_set_header_size(uref, vcl_offset))
 
     upipe_h264f_prepare_raw(upipe, uref);
+    if (unlikely(upipe_h264f->flow_def_requested == NULL)) {
+        /* the output format is not known yet: hold the access unit like
+         * the annex B path, or drop it if there are no parameter sets */
+        if (upipe_h264f->flow_def_attr == NULL) {
+            upipe_warn(upipe, "discarding data without SPS/PPS");
+            uref_free(uref);
+        } else {
+            uref_free(upipe_h264f->uref_output);
+            upipe_h264f->uref_output = uref;
+        }
+        return true;
+    }
+
     upipe_h264f_output_au(upipe, uref, upump_p);
     return true;
 }
@@ -2707,6 +2759,33 @@ static bool upipe_h264f_handle(struct upipe *upipe, struct uref *uref,
             upipe_err(upipe, "global headers not found");
             uref_free(uref);
             return true;
+    }
+
+    if (unlikely(upipe_h264f->complete_input && !upipe_h264f->au_size)) {
+        /* each buffer is an access unit: it starts at its first start code,
+         * anything before would be taken for a NAL unit, and the scan
+         * starts afresh */
+        upipe_h264f->scan_context = UINT32_MAX;
+        if (unlikely(upipe_h264f->next_uref != NULL)) {
+            /* octets left over from the previous access unit */
+            upipe_h264f_clean_uref_stream(upipe);
+            upipe_h264f_init_uref_stream(upipe);
+        }
+        size_t offset = 0;
+        if (unlikely(!ubase_check(uref_block_find(uref, &offset, 3,
+                                                  0, 0, 1)))) {
+            upipe_warn(upipe, "discarding access unit without start code");
+            uref_free(uref);
+            return true;
+        }
+        uint8_t zero;
+        if (offset && ubase_check(uref_block_extract(uref, offset - 1, 1,
+                                                     &zero)) && !zero)
+            offset--;
+        if (unlikely(offset)) {
+            upipe_warn(upipe, "discarding data before the first start code");
+            uref_block_resize(uref, offset, -1);
+        }
     }
 
     if (unlikely(ubase_check(uref_flow_get_discontinuity(uref))))
