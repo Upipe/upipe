@@ -46,6 +46,9 @@ struct uprobe_dejitter {
     uint64_t last_cr_prog;
     /** cr_sys of last clock ref */
     uint64_t last_cr_sys;
+    /** fraction of a tick to add to last_cr_sys, in units of
+     * 1/drift_rate.den */
+    int64_t last_cr_rem;
     /** PLL drift rate */
     struct urational drift_rate;
 
