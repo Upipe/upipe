@@ -113,8 +113,13 @@ static void STRUCTURE##_append_uref_stream(struct upipe *upipe,             \
         return;                                                             \
     }                                                                       \
     struct ubuf *ubuf = uref_detach_ubuf(uref);                             \
-    if (unlikely(!ubase_check(uref_block_append(STRUCTURE->NEXT_UREF,       \
-                                                ubuf)))) {                  \
+    if (!size) {                                                            \
+        /* keep the uref for its attributes, but do not add an empty        \
+         * segment: walking the chain costs a step per segment, so long     \
+         * runs of empty blocks made every access quadratic */              \
+        ubuf_free(ubuf);                                                    \
+    } else if (unlikely(!ubase_check(uref_block_append(STRUCTURE->NEXT_UREF,\
+                                                       ubuf)))) {           \
         uref_free(uref);                                                    \
         ubuf_free(ubuf);                                                    \
         upipe_throw_fatal(upipe, UBASE_ERR_ALLOC);                          \
