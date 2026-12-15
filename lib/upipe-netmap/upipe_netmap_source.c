@@ -172,7 +172,15 @@ static void upipe_netmap_source_worker(struct upump *upump)
 
         uint8_t *udp = ip_payload(ip);
         const uint8_t *rtp = udp_payload(udp);
-        uint16_t payload_len = udp_get_len(udp) - UDP_HEADER_SIZE;
+        uint32_t udp_len = udp_get_len(udp);
+        if (udp_len < UDP_HEADER_SIZE)
+            goto next;
+        uint32_t payload_len = udp_len - UDP_HEADER_SIZE;
+        /* make sure the whole payload was actually received */
+        size_t avail = rxring->slot[cur].len;
+        size_t offset = rtp - src;
+        if (offset > avail || payload_len > avail - offset)
+            goto next;
 
         struct uref *uref = uref_block_alloc(upipe_netmap_source->uref_mgr,
                                              upipe_netmap_source->ubuf_mgr,
