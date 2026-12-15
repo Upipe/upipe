@@ -283,6 +283,7 @@ static int upipe_netmap_source_set_uri(struct upipe *upipe, const char *uri)
     struct upipe_netmap_source *upipe_netmap_source = upipe_netmap_source_from_upipe(upipe);
 
     nm_close(upipe_netmap_source->d);
+    upipe_netmap_source->d = NULL;
     ubase_clean_str(&upipe_netmap_source->uri);
     upipe_netmap_source_set_upump(upipe, NULL);
 
