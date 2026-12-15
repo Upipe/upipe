@@ -298,16 +298,22 @@ static int upipe_netmap_source_set_uri(struct upipe *upipe, const char *uri)
     if (unlikely(uri == NULL))
         return UBASE_ERR_NONE;
 
-    if (sscanf(uri, "%*[^-]-%u/R", &upipe_netmap_source->ring_idx) != 1) {
-        upipe_err_va(upipe, "invalid netmap receive uri %s", uri);
-        return UBASE_ERR_EXTERNAL;
-    }
-
     upipe_netmap_source->d = nm_open(uri, NULL, 0, 0);
     if (unlikely(!upipe_netmap_source->d)) {
         upipe_err_va(upipe, "can't open netmap socket %s", uri);
         return UBASE_ERR_EXTERNAL;
     }
+
+    /* the worker only reads one ring: use the one nm_open() parsed */
+    if (upipe_netmap_source->d->first_rx_ring !=
+        upipe_netmap_source->d->last_rx_ring) {
+        upipe_err_va(upipe, "netmap uri %s does not select a single ring",
+                     uri);
+        nm_close(upipe_netmap_source->d);
+        upipe_netmap_source->d = NULL;
+        return UBASE_ERR_EXTERNAL;
+    }
+    upipe_netmap_source->ring_idx = upipe_netmap_source->d->first_rx_ring;
 
     if (upipe_netmap_source->ring_idx >= upipe_netmap_source->d->nifp->ni_rx_rings) {
         upipe_err_va(upipe, "netmap interface %s has no receive ring %u",
