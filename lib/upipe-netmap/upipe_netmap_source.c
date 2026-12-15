@@ -172,7 +172,15 @@ static void upipe_netmap_source_worker(struct upump *upump)
 
         uint8_t *udp = ip_payload(ip);
         const uint8_t *rtp = udp_payload(udp);
-        uint16_t payload_len = udp_get_len(udp) - UDP_HEADER_SIZE;
+        uint32_t udp_len = udp_get_len(udp);
+        if (udp_len < UDP_HEADER_SIZE)
+            goto next;
+        uint32_t payload_len = udp_len - UDP_HEADER_SIZE;
+        /* make sure the whole payload was actually received */
+        size_t avail = rxring->slot[cur].len;
+        size_t offset = rtp - src;
+        if (offset > avail || payload_len > avail - offset)
+            goto next;
 
         struct uref *uref = uref_block_alloc(upipe_netmap_source->uref_mgr,
                                              upipe_netmap_source->ubuf_mgr,
@@ -283,20 +291,35 @@ static int upipe_netmap_source_set_uri(struct upipe *upipe, const char *uri)
     struct upipe_netmap_source *upipe_netmap_source = upipe_netmap_source_from_upipe(upipe);
 
     nm_close(upipe_netmap_source->d);
+    upipe_netmap_source->d = NULL;
     ubase_clean_str(&upipe_netmap_source->uri);
     upipe_netmap_source_set_upump(upipe, NULL);
 
     if (unlikely(uri == NULL))
         return UBASE_ERR_NONE;
 
-    if (sscanf(uri, "%*[^-]-%u/R", &upipe_netmap_source->ring_idx) != 1) {
-        upipe_err_va(upipe, "invalid netmap receive uri %s", uri);
-        return UBASE_ERR_EXTERNAL;
-    }
-
     upipe_netmap_source->d = nm_open(uri, NULL, 0, 0);
     if (unlikely(!upipe_netmap_source->d)) {
         upipe_err_va(upipe, "can't open netmap socket %s", uri);
+        return UBASE_ERR_EXTERNAL;
+    }
+
+    /* the worker only reads one ring: use the one nm_open() parsed */
+    if (upipe_netmap_source->d->first_rx_ring !=
+        upipe_netmap_source->d->last_rx_ring) {
+        upipe_err_va(upipe, "netmap uri %s does not select a single ring",
+                     uri);
+        nm_close(upipe_netmap_source->d);
+        upipe_netmap_source->d = NULL;
+        return UBASE_ERR_EXTERNAL;
+    }
+    upipe_netmap_source->ring_idx = upipe_netmap_source->d->first_rx_ring;
+
+    if (upipe_netmap_source->ring_idx >= upipe_netmap_source->d->nifp->ni_rx_rings) {
+        upipe_err_va(upipe, "netmap interface %s has no receive ring %u",
+                     uri, upipe_netmap_source->ring_idx);
+        nm_close(upipe_netmap_source->d);
+        upipe_netmap_source->d = NULL;
         return UBASE_ERR_EXTERNAL;
     }
 
