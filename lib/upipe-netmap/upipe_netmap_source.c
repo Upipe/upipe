@@ -309,6 +309,14 @@ static int upipe_netmap_source_set_uri(struct upipe *upipe, const char *uri)
         return UBASE_ERR_EXTERNAL;
     }
 
+    if (upipe_netmap_source->ring_idx >= upipe_netmap_source->d->nifp->ni_rx_rings) {
+        upipe_err_va(upipe, "netmap interface %s has no receive ring %u",
+                     uri, upipe_netmap_source->ring_idx);
+        nm_close(upipe_netmap_source->d);
+        upipe_netmap_source->d = NULL;
+        return UBASE_ERR_EXTERNAL;
+    }
+
     upipe_netmap_source->uri = strdup(uri);
     if (unlikely(upipe_netmap_source->uri == NULL)) {
         nm_close(upipe_netmap_source->d);
