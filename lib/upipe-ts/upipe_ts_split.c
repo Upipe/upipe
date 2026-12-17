@@ -332,29 +332,49 @@ static void upipe_ts_split_input(struct upipe *upipe, struct uref *uref,
     uint16_t pid = ts_get_pid(ts_header);
     UBASE_FATAL(upipe, uref_block_peek_unmap(uref, 0, buffer, ts_header))
 
-    struct uchain *uchain, *uchain_tmp;
-    ulist_delete_foreach(&upipe_ts_split->pids[pid].subs, uchain, uchain_tmp) {
-        struct upipe_ts_split_sub *output =
-                upipe_ts_split_sub_from_uchain_pid(uchain);
-        if (likely(uchain->next == NULL)) {
-            upipe_ts_split_sub_output(upipe_ts_split_sub_to_upipe(output),
-                                      uref, upump_p);
-            uref = NULL;
-        } else {
-            struct uref *new_uref = uref_dup(uref);
-            if (likely(new_uref != NULL))
-                upipe_ts_split_sub_output(
-                        upipe_ts_split_sub_to_upipe(output),
-                        new_uref, upump_p);
-            else {
-                uref_free(uref);
-                upipe_throw_fatal(upipe, UBASE_ERR_ALLOC);
-                return;
-            }
-        }
-    }
-    if (uref != NULL)
+    struct uchain *subs = &upipe_ts_split->pids[pid].subs;
+    struct uchain *uchain = ulist_peek(subs);
+    if (uchain == NULL) {
         uref_free(uref);
+        return;
+    }
+
+    /* An output may release any sub of this PID while it handles the
+     * packet: its own, or another one (a table change deleting outputs).
+     * Hold a reference on the sub being handled so that it stays in the
+     * list, and take one on the next sub before letting it go. */
+    struct upipe *sub = upipe_use(upipe_ts_split_sub_to_upipe(
+                upipe_ts_split_sub_from_uchain_pid(uchain)));
+    for ( ; ; ) {
+        if (likely(ulist_is_last(subs, uchain))) {
+            /* a sub added by this output gets the next packet */
+            upipe_ts_split_sub_output(sub, uref, upump_p);
+            upipe_release(sub);
+            return;
+        }
+
+        struct uref *new_uref = uref_dup(uref);
+        if (unlikely(new_uref == NULL)) {
+            upipe_release(sub);
+            uref_free(uref);
+            upipe_throw_fatal(upipe, UBASE_ERR_ALLOC);
+            return;
+        }
+        upipe_ts_split_sub_output(sub, new_uref, upump_p);
+
+        /* the output may have released the subs after this one */
+        if (ulist_is_last(subs, uchain)) {
+            upipe_release(sub);
+            uref_free(uref);
+            return;
+        }
+
+        uchain = uchain->next;
+        struct upipe *next = upipe_use(upipe_ts_split_sub_to_upipe(
+                    upipe_ts_split_sub_from_uchain_pid(uchain)));
+        upipe_release(sub);
+        sub = next;
+    }
 }
 
 /** @internal @This sets the input flow definition.
