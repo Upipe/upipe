@@ -370,6 +370,11 @@ static int upipe_ts_scte104d_splice(struct upipe *upipe,
                                     const uint8_t *op)
 {
     const uint8_t *data = scte104o_get_data(op);
+    uint16_t data_length = scte104o_get_data_length(op);
+    if (data_length < SCTE104SRD_HEADER_SIZE) {
+        upipe_warn(upipe, "drop invalid srd");
+        return UBASE_ERR_INVALID;
+    }
     uint8_t type = scte104srd_get_insert_type(data);
     uint32_t event_id = scte104srd_get_event_id(data);
     uint16_t unique_program_id = scte104srd_get_unique_program_id(data);
