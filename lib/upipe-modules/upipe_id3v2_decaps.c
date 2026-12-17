@@ -136,6 +136,13 @@ static bool upipe_id3v2d_parse(struct upipe *upipe)
     if (!ubase_check(ret))
         return false;
 
+    /* the extended header size is read from the tag body */
+    if (id3v2_has_extended_header(header) && id3v2_get_size(header) < 4) {
+        upipe_warn(upipe, "extended header does not fit in the tag, dropping");
+        upipe_id3v2d_consume_uref_stream(upipe, ID3V2_HEADER_SIZE);
+        return true;
+    }
+
     /* the size comes from the stream (up to 256 MiB): wait for the whole
      * tag, and copy it on the heap */
     size_t total_size = id3v2_get_total_size(header);
@@ -154,6 +161,13 @@ static bool upipe_id3v2d_parse(struct upipe *upipe)
     if (!ubase_check(ret)) {
         free(tag);
         return false;
+    }
+
+    if (id3v2_get_extented_header_size(tag) > id3v2_get_size(tag)) {
+        upipe_warn(upipe, "extended header does not fit in the tag, dropping");
+        upipe_id3v2d_consume_uref_stream(upipe, total_size);
+        free(tag);
+        return true;
     }
 
     struct uref *uref = upipe_id3v2d_extract_uref_stream(upipe, total_size);
