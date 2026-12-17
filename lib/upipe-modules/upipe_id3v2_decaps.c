@@ -136,12 +136,25 @@ static bool upipe_id3v2d_parse(struct upipe *upipe)
     if (!ubase_check(ret))
         return false;
 
+    /* the size comes from the stream (up to 256 MiB): wait for the whole
+     * tag, and copy it on the heap */
     size_t total_size = id3v2_get_total_size(header);
-    uint8_t tag[total_size];
+    size_t stream_size;
+    if (!ubase_check(uref_block_size(upipe_id3v2d->next_uref, &stream_size)) ||
+        stream_size < total_size)
+        return false;
+
+    uint8_t *tag = malloc(total_size);
+    if (unlikely(!tag)) {
+        upipe_throw_fatal(upipe, UBASE_ERR_ALLOC);
+        return false;
+    }
     ret = uref_block_extract(
         upipe_id3v2d->next_uref, 0, total_size, tag);
-    if (!ubase_check(ret))
+    if (!ubase_check(ret)) {
+        free(tag);
         return false;
+    }
 
     struct uref *uref = upipe_id3v2d_extract_uref_stream(upipe, total_size);
     uint32_t output_size = 0;
@@ -151,6 +164,7 @@ static bool upipe_id3v2d_parse(struct upipe *upipe)
         if (unlikely(!ubuf)) {
             upipe_warn(upipe, "fail to allocate buffer");
             uref_free(uref);
+            free(tag);
             return true;
         }
 
@@ -161,6 +175,7 @@ static bool upipe_id3v2d_parse(struct upipe *upipe)
             upipe_warn(upipe, "fail to write in buffer");
             ubuf_free(ubuf);
             uref_free(uref);
+            free(tag);
             return true;
         }
 
@@ -171,6 +186,7 @@ static bool upipe_id3v2d_parse(struct upipe *upipe)
             upipe_warn(upipe, "fail to undo unsynchronise");
             ubuf_free(ubuf);
             uref_free(uref);
+            free(tag);
             return true;
         }
 
@@ -181,10 +197,12 @@ static bool upipe_id3v2d_parse(struct upipe *upipe)
         if (unlikely(!ubase_check(ret))) {
             upipe_warn(upipe, "fail to merge block");
             uref_free(uref);
+            free(tag);
             return true;
         }
     }
 
+    free(tag);
     upipe_id3v2d_throw_tag(upipe, uref);
     uref_free(uref);
     return true;
