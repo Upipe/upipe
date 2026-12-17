@@ -143,6 +143,12 @@ static void upipe_rtp_h264_output_nalu(struct upipe *upipe,
     size_t size = 0;
     if (unlikely(!ubase_check(uref_block_size(uref, &size)))) {
         upipe_err(upipe, "fail to get block size");
+        uref_free(uref);
+        return;
+    }
+    if (unlikely(!size)) {
+        /* empty NAL unit (only a header byte) */
+        uref_free(uref);
         return;
     }
 
@@ -248,6 +254,11 @@ static void upipe_rtp_h264_input(struct upipe *upipe,
 
         struct uref *part = uref_block_splice(uref, s - buf + s_len + 1,
                                               e - (s + s_len + 1));
+        if (unlikely(part == NULL)) {
+            /* a NAL unit header ending the buffer has no payload */
+            upipe_warn(upipe, "empty NAL unit at end of buffer");
+            break;
+        }
         upipe_rtp_h264_output_nalu(upipe, *(s + s_len), part, upump_p);
         s = e;
         s_len = e_len;
