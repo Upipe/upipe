@@ -591,7 +591,10 @@ upipe_h265f_stream_parse_short_term_ref_pic_set(struct ubuf_block_stream *s,
         upipe_h26xf_stream_fill_bits(s, 1);
         int delta_rps_sign = ubuf_block_stream_show_bits(s, 1);
         ubuf_block_stream_skip_bits(s, 1);
-        int abs_delta_rps = upipe_h26xf_stream_ue(s) + 1;
+        uint32_t abs_delta_rps_minus1 = upipe_h26xf_stream_ue(s);
+        if (abs_delta_rps_minus1 > 32767)
+            return false;
+        int abs_delta_rps = abs_delta_rps_minus1 + 1;
         int delta_rps = (1 - 2 * delta_rps_sign) * abs_delta_rps;
         int ref_idx = delta_idx > idx ? 0 : idx - delta_idx;
         int num_delta_pocs = num_negative_pics[ref_idx] +
@@ -675,7 +678,10 @@ upipe_h265f_stream_parse_short_term_ref_pic_set(struct ubuf_block_stream *s,
             max_dec_pic_buffering_1)
             return false;
         for (int i = 0, d_poc = 0; i < num_negative_pics[idx]; i++) {
-            d_poc -= upipe_h26xf_stream_ue(s) + 1;
+            uint32_t delta_poc_s0_minus1 = upipe_h26xf_stream_ue(s);
+            if (delta_poc_s0_minus1 > 32767)
+                return false;
+            d_poc -= delta_poc_s0_minus1 + 1;
             delta_poc[idx][i] = d_poc;
             upipe_h26xf_stream_fill_bits(s, 1);
             used_by_curr_pic[idx][i] = ubuf_block_stream_show_bits(s, 1);
@@ -683,7 +689,10 @@ upipe_h265f_stream_parse_short_term_ref_pic_set(struct ubuf_block_stream *s,
         }
         for (int i = 0, d_poc = 0; i < num_positive_pics[idx]; i++) {
             int j = num_negative_pics[idx] + i;
-            d_poc += upipe_h26xf_stream_ue(s) + 1;
+            uint32_t delta_poc_s1_minus1 = upipe_h26xf_stream_ue(s);
+            if (delta_poc_s1_minus1 > 32767)
+                return false;
+            d_poc += delta_poc_s1_minus1 + 1;
             delta_poc[idx][j] = d_poc;
             upipe_h26xf_stream_fill_bits(s, 1);
             used_by_curr_pic[idx][j] = ubuf_block_stream_show_bits(s, 1);
