@@ -366,8 +366,9 @@ static struct upipe *upipe_h264f_alloc(struct upipe_mgr *mgr,
 /** @internal @This parses scaling matrices.
  *
  * @param s ubuf block stream
+ * @return false if a delta_scale is out of range
  */
-static void upipe_h264f_stream_parse_scaling(struct ubuf_block_stream *s,
+static bool upipe_h264f_stream_parse_scaling(struct ubuf_block_stream *s,
                                              int nb_lists)
 {
     int i, j;
@@ -381,12 +382,16 @@ static void upipe_h264f_stream_parse_scaling(struct ubuf_block_stream *s,
         int scaling_list_size = (i < 6) ? 16 : 64;
         int32_t last_scale = 8, next_scale = 8;
         for (j = 0; j < scaling_list_size; j++) {
-            if (next_scale != 0)
-                next_scale = (last_scale + upipe_h26xf_stream_se(s) + 256) %
-                             256;
+            if (next_scale != 0) {
+                int32_t delta_scale = upipe_h26xf_stream_se(s);
+                if (delta_scale < -128 || delta_scale > 127)
+                    return false;
+                next_scale = (last_scale + delta_scale + 256) % 256;
+            }
             last_scale = (next_scale == 0) ? last_scale : next_scale;
         }
     }
+    return true;
 }
 
 /** @internal @This parses hrd parameters.
@@ -608,9 +613,14 @@ static bool upipe_h264f_activate_sps(struct upipe *upipe, uint32_t sps_id)
         bool seq_scaling_matrix = !!ubuf_block_stream_show_bits(s, 1);
         ubuf_block_stream_skip_bits(s, 1);
 
-        if (seq_scaling_matrix)
-            upipe_h264f_stream_parse_scaling(s,
-                    chroma_idc != H264SPS_CHROMA_444 ? 8 : 12);
+        if (seq_scaling_matrix &&
+            !upipe_h264f_stream_parse_scaling(s,
+                    chroma_idc != H264SPS_CHROMA_444 ? 8 : 12)) {
+            upipe_err(upipe, "invalid scaling list");
+            ubuf_block_stream_clean(s);
+            uref_free(flow_def);
+            return false;
+        }
     }
 
 #ifdef UBASE_BIGENDIAN
@@ -1825,12 +1835,12 @@ static int upipe_h264f_prepare_au(struct upipe *upipe, struct uref *uref)
             upipe_h264f->pic_struct = upipe_h264f->bf ? H264SEI_STRUCT_BOT :
                                                         H264SEI_STRUCT_TOP;
         else {
-            int32_t delta_poc_bottom = 0;
+            int64_t delta_poc_bottom = 0;
             if (upipe_h264f->poc_type == 0)
                 delta_poc_bottom = upipe_h264f->delta_poc_bottom;
             else if (upipe_h264f->poc_type == 1 &&
                      !upipe_h264f->delta_poc_always_zero)
-                delta_poc_bottom = upipe_h264f->delta_poc1 -
+                delta_poc_bottom = (int64_t)upipe_h264f->delta_poc1 -
                                    upipe_h264f->delta_poc0;
             if (delta_poc_bottom == 0)
                 upipe_h264f->pic_struct = H264SEI_STRUCT_FRAME;

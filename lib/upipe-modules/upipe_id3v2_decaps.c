@@ -136,12 +136,52 @@ static bool upipe_id3v2d_parse(struct upipe *upipe)
     if (!ubase_check(ret))
         return false;
 
+    /* the extended header size is read from the tag body */
+    if (id3v2_has_extended_header(header) && id3v2_get_size(header) < 4) {
+        upipe_warn(upipe, "extended header does not fit in the tag, dropping");
+        upipe_id3v2d_consume_uref_stream(upipe, ID3V2_HEADER_SIZE);
+        return true;
+    }
+
+    /* the size comes from the stream (up to 256 MiB): wait for the whole
+     * tag, and copy it on the heap */
     size_t total_size = id3v2_get_total_size(header);
-    uint8_t tag[total_size];
+    size_t stream_size;
+    if (!ubase_check(uref_block_size(upipe_id3v2d->next_uref, &stream_size)) ||
+        stream_size < total_size)
+        return false;
+
+    uint8_t *tag = malloc(total_size);
+    if (unlikely(!tag)) {
+        upipe_throw_fatal(upipe, UBASE_ERR_ALLOC);
+        return false;
+    }
     ret = uref_block_extract(
         upipe_id3v2d->next_uref, 0, total_size, tag);
-    if (!ubase_check(ret))
+    if (!ubase_check(ret)) {
+        free(tag);
         return false;
+    }
+
+    if (id3v2_get_extented_header_size(tag) > id3v2_get_size(tag)) {
+        upipe_warn(upipe, "extended header does not fit in the tag, dropping");
+        upipe_id3v2d_consume_uref_stream(upipe, total_size);
+        free(tag);
+        return true;
+    }
+
+    /* the frame sizes come from the stream: undoing the unsynchronisation
+     * copies each frame, so they must all fit in the tag */
+    const uint8_t *end = tag + ID3V2_HEADER_SIZE + id3v2_get_size(tag);
+    id3v2_each_frame(tag, frame) {
+        const uint8_t *data = id3v2_frame_get_data(frame);
+        if (data > end || id3v2_frame_get_size(frame) > end - data) {
+            upipe_warn(upipe, "frame does not fit in the tag, dropping");
+            upipe_id3v2d_consume_uref_stream(upipe, total_size);
+            free(tag);
+            return true;
+        }
+    }
 
     struct uref *uref = upipe_id3v2d_extract_uref_stream(upipe, total_size);
     uint32_t output_size = 0;
@@ -151,6 +191,7 @@ static bool upipe_id3v2d_parse(struct upipe *upipe)
         if (unlikely(!ubuf)) {
             upipe_warn(upipe, "fail to allocate buffer");
             uref_free(uref);
+            free(tag);
             return true;
         }
 
@@ -161,6 +202,7 @@ static bool upipe_id3v2d_parse(struct upipe *upipe)
             upipe_warn(upipe, "fail to write in buffer");
             ubuf_free(ubuf);
             uref_free(uref);
+            free(tag);
             return true;
         }
 
@@ -171,6 +213,7 @@ static bool upipe_id3v2d_parse(struct upipe *upipe)
             upipe_warn(upipe, "fail to undo unsynchronise");
             ubuf_free(ubuf);
             uref_free(uref);
+            free(tag);
             return true;
         }
 
@@ -181,10 +224,12 @@ static bool upipe_id3v2d_parse(struct upipe *upipe)
         if (unlikely(!ubase_check(ret))) {
             upipe_warn(upipe, "fail to merge block");
             uref_free(uref);
+            free(tag);
             return true;
         }
     }
 
+    free(tag);
     upipe_id3v2d_throw_tag(upipe, uref);
     uref_free(uref);
     return true;

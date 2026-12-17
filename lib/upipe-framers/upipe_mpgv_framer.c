@@ -643,6 +643,10 @@ static struct ubuf *upipe_mpgvf_extract_sequence(struct upipe *upipe,
         sequence_header_size += 64;
     }
 
+    size_t uref_size;
+    if (unlikely(!ubase_check(uref_block_size(uref, &uref_size)) ||
+                 sequence_header_size > uref_size))
+        return NULL;
     return ubuf_block_splice(uref->ubuf, 0, sequence_header_size);
 }
 
@@ -657,6 +661,10 @@ static struct ubuf *upipe_mpgvf_extract_extension(struct upipe *upipe,
                                                   struct uref *uref,
                                                   size_t offset)
 {
+    size_t uref_size;
+    if (unlikely(!ubase_check(uref_block_size(uref, &uref_size)) ||
+                 offset + MP2VSEQX_HEADER_SIZE > uref_size))
+        return NULL;
     return ubuf_block_splice(uref->ubuf, offset, MP2VSEQX_HEADER_SIZE);
 }
 
@@ -673,8 +681,13 @@ static struct ubuf *upipe_mpgvf_extract_display(struct upipe *upipe,
     uint8_t word;
     if (unlikely(!ubase_check(uref_block_extract(uref, offset + 4, 1, &word))))
         return NULL;
-    return ubuf_block_splice(uref->ubuf, offset, MP2VSEQDX_HEADER_SIZE +
-                                   ((word & 0x1) ? MP2VSEQDX_COLOR_SIZE : 0));
+    size_t size = MP2VSEQDX_HEADER_SIZE +
+                  ((word & 0x1) ? MP2VSEQDX_COLOR_SIZE : 0);
+    size_t uref_size;
+    if (unlikely(!ubase_check(uref_block_size(uref, &uref_size)) ||
+                 offset + size > uref_size))
+        return NULL;
+    return ubuf_block_splice(uref->ubuf, offset, size);
 }
 
 /** @internal @This handles a uref containing a sequence header.
@@ -1082,6 +1095,15 @@ static struct uref *upipe_mpgvf_handle_frame(struct upipe *upipe)
         return NULL;
     }
 
+    /* No picture start code was found in the buffered data (e.g. a stream
+     * truncated in the middle of the headers). We cannot output a frame, and
+     * next_frame_offset is still -1, so drop the data instead of extracting a
+     * bogus (size_t)-1 length below. */
+    if (unlikely(upipe_mpgvf->next_frame_offset < 0)) {
+        upipe_mpgvf_consume_uref_stream(upipe, upipe_mpgvf->next_frame_size);
+        return NULL;
+    }
+
     /* The PTS can be updated up to the first octet of the picture start code,
      * so any preceding structure must be extracted before, so that the PTS
      * can be properly promoted and taken into account. */
@@ -1386,7 +1408,7 @@ static void upipe_mpgvf_work(struct upipe *upipe, struct upump **upump_p)
         upipe_mpgvf_output_frame(upipe, uref, upump_p);
     }
 
-    if (!upipe_mpgvf->complete_input || !upipe_mpgvf->next_frame_size)
+    if (!upipe_mpgvf->complete_input || !upipe_mpgvf->next_frame_size || upipe_mpgvf->next_uref == NULL)
        return;
 
     struct uref *uref = upipe_mpgvf_handle_frame(upipe);
@@ -1606,7 +1628,7 @@ static void upipe_mpgvf_free(struct upipe *upipe)
     struct upipe_mpgvf *upipe_mpgvf = upipe_mpgvf_from_upipe(upipe);
 
     /* Output any buffered frame. */
-    if (upipe_mpgvf->next_frame_size) {
+    if (upipe_mpgvf->next_frame_size && upipe_mpgvf->next_uref != NULL) {
         struct uref *uref = upipe_mpgvf_handle_frame(upipe);
         if (uref != NULL)
             upipe_mpgvf_output_frame(upipe, uref, NULL);

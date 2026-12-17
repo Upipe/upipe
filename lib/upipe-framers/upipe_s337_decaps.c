@@ -300,9 +300,11 @@ static void upipe_s337d_work(struct upipe *upipe, struct upump **upump_p)
         if (!upipe_s337d_check_frame(upipe))
             return;
 
-        if (upipe_s337d->next_frame_discard) {
+        /* an empty burst carries no frame */
+        if (upipe_s337d->next_frame_discard || !upipe_s337d->next_frame_size) {
+            /* the preamble and the payload, as check_frame() waited for */
             upipe_s337d_consume_uref_stream(upipe,
-                                            upipe_s337d->next_frame_size);
+                    S337_PREAMBLE_SIZE + upipe_s337d->next_frame_size);
         } else {
             upipe_s337d_sync_acquired(upipe);
             upipe_s337d_output_frame(upipe, upump_p);

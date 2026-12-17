@@ -370,6 +370,11 @@ static int upipe_ts_scte104d_splice(struct upipe *upipe,
                                     const uint8_t *op)
 {
     const uint8_t *data = scte104o_get_data(op);
+    uint16_t data_length = scte104o_get_data_length(op);
+    if (data_length < SCTE104SRD_HEADER_SIZE) {
+        upipe_warn(upipe, "drop invalid srd");
+        return UBASE_ERR_INVALID;
+    }
     uint8_t type = scte104srd_get_insert_type(data);
     uint32_t event_id = scte104srd_get_event_id(data);
     uint16_t unique_program_id = scte104srd_get_unique_program_id(data);
@@ -939,6 +944,11 @@ static void upipe_ts_scte104d_free(struct urefcount *urefcount_real)
     uref_free(upipe_ts_scte104d->flow_def);
     upipe_ts_scte104d_clean_sub_subs(upipe);
     urefcount_clean(urefcount_real);
+    /* the request went to the probes, not to an output that unregisters it
+     * on release: clean it here, with the flow format it holds */
+    if (urequest_get_opaque(&upipe_ts_scte104d->ubuf_mgr_request,
+                            struct upipe *) != NULL)
+        urequest_clean(&upipe_ts_scte104d->ubuf_mgr_request);
     upipe_ts_scte104d_clean_ubuf_mgr(upipe);
     upipe_ts_scte104d_clean_urefcount(upipe);
     upipe_ts_scte104d_free_void(upipe);

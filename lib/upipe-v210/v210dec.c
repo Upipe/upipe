@@ -26,7 +26,7 @@ static inline uint32_t rl32(const void *src)
     return s[0] |
         (s[1] <<  8) |
         (s[2] << 16) |
-        (s[3] << 24);
+        ((uint32_t)s[3] << 24);
 }
 
 #define READ_PIXELS_8(a, b, c) \
