@@ -643,6 +643,10 @@ static struct ubuf *upipe_mpgvf_extract_sequence(struct upipe *upipe,
         sequence_header_size += 64;
     }
 
+    size_t uref_size;
+    if (unlikely(!ubase_check(uref_block_size(uref, &uref_size)) ||
+                 sequence_header_size > uref_size))
+        return NULL;
     return ubuf_block_splice(uref->ubuf, 0, sequence_header_size);
 }
 
@@ -657,6 +661,10 @@ static struct ubuf *upipe_mpgvf_extract_extension(struct upipe *upipe,
                                                   struct uref *uref,
                                                   size_t offset)
 {
+    size_t uref_size;
+    if (unlikely(!ubase_check(uref_block_size(uref, &uref_size)) ||
+                 offset + MP2VSEQX_HEADER_SIZE > uref_size))
+        return NULL;
     return ubuf_block_splice(uref->ubuf, offset, MP2VSEQX_HEADER_SIZE);
 }
 
@@ -673,8 +681,13 @@ static struct ubuf *upipe_mpgvf_extract_display(struct upipe *upipe,
     uint8_t word;
     if (unlikely(!ubase_check(uref_block_extract(uref, offset + 4, 1, &word))))
         return NULL;
-    return ubuf_block_splice(uref->ubuf, offset, MP2VSEQDX_HEADER_SIZE +
-                                   ((word & 0x1) ? MP2VSEQDX_COLOR_SIZE : 0));
+    size_t size = MP2VSEQDX_HEADER_SIZE +
+                  ((word & 0x1) ? MP2VSEQDX_COLOR_SIZE : 0);
+    size_t uref_size;
+    if (unlikely(!ubase_check(uref_block_size(uref, &uref_size)) ||
+                 offset + size > uref_size))
+        return NULL;
+    return ubuf_block_splice(uref->ubuf, offset, size);
 }
 
 /** @internal @This handles a uref containing a sequence header.
