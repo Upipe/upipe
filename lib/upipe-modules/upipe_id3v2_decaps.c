@@ -170,6 +170,19 @@ static bool upipe_id3v2d_parse(struct upipe *upipe)
         return true;
     }
 
+    /* the frame sizes come from the stream: undoing the unsynchronisation
+     * copies each frame, so they must all fit in the tag */
+    const uint8_t *end = tag + ID3V2_HEADER_SIZE + id3v2_get_size(tag);
+    id3v2_each_frame(tag, frame) {
+        const uint8_t *data = id3v2_frame_get_data(frame);
+        if (data > end || id3v2_frame_get_size(frame) > end - data) {
+            upipe_warn(upipe, "frame does not fit in the tag, dropping");
+            upipe_id3v2d_consume_uref_stream(upipe, total_size);
+            free(tag);
+            return true;
+        }
+    }
+
     struct uref *uref = upipe_id3v2d_extract_uref_stream(upipe, total_size);
     uint32_t output_size = 0;
     id3v2_undo_unsynchronise(tag, NULL, &output_size);
