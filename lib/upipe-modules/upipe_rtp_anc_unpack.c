@@ -164,7 +164,11 @@ static bool upipe_rtp_anc_unpack_handle(struct upipe *upipe, struct uref *uref,
     const uint8_t *buf;
     int size = -1;
 
-    ubase_assert(uref_block_read(uref, 0, &size, &buf));
+    if (unlikely(!ubase_check(uref_block_read(uref, 0, &size, &buf)))) {
+        upipe_err(upipe, "Invalid packet (empty)");
+        uref_free(uref);
+        return true;
+    }
 
     if (size < RFC_8331_HEADER_LEN) {
         upipe_err_va(upipe, "Invalid packet (%d < %d)",
