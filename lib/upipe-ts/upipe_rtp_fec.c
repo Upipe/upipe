@@ -903,7 +903,9 @@ static void upipe_rtp_fec_init_sub_mgr(struct upipe *upipe)
     struct upipe_mgr *sub_mgr = &upipe_rtp_fec->sub_mgr;
 
     upipe_mgr_init(sub_mgr);
-    sub_mgr->refcount = upipe_rtp_fec_to_urefcount(upipe_rtp_fec);
+    /* the subpipes are part of the pipe: they must not hold a reference to
+     * it, or it is never freed */
+    sub_mgr->refcount = NULL;
     sub_mgr->signature = UPIPE_RTP_FEC_INPUT_SIGNATURE;
     sub_mgr->upipe_input = upipe_rtp_fec_sub_input;
     sub_mgr->upipe_control = upipe_rtp_fec_sub_control;
