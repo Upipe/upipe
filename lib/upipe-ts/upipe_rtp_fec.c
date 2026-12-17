@@ -332,33 +332,58 @@ static void upipe_rtp_fec_correct_packets(struct upipe *upipe,
 
     uref_block_resize(fec_uref, SMPTE_2022_FEC_HEADER_SIZE, -1);
     uint8_t *dst;
+    int avail = -1;
+    if (unlikely(!ubase_check(uref_block_write(fec_uref, 0, &avail, &dst)))) {
+        upipe_warn(upipe, "could not map FEC packet");
+        uref_free(fec_uref);
+        return;
+    }
+    /* size of the recovered packet, as before: clamped to the FEC payload */
     int size = length_rec + RTP_HEADER_SIZE;
-    uref_block_write(fec_uref, 0, &size, &dst);
+    if (size > avail)
+        size = avail;
 
     bool copy_header = true;
+    bool invalid = avail < RTP_HEADER_SIZE;
 
     processed = 0;
     ulist_foreach (&upipe_rtp_fec->main_queue, uchain) {
+        if (invalid)
+            break;
         struct uref *uref = uref_from_uchain(uchain);
         for (int i = 0; i < items; i++) {
             if (seqnum_list[i] == uref->priv) {
-                size_t size = 0;
-                uref_block_size(uref, &size);
-                uint8_t payload_buf[TS_SIZE * 7 + RTP_HEADER_SIZE];
+                size_t main_size = 0;
+                uref_block_size(uref, &main_size);
 
-                if(size < sizeof(payload_buf))
+                if (main_size < TS_SIZE * 7 + RTP_HEADER_SIZE)
                     continue;
 
-                // TODO: uref_block_read in a loop
-                const uint8_t *peek = uref_block_peek(uref, 0, size,
-                        payload_buf);
+                /* the FEC payload must cover every packet it protects */
+                if (main_size > (size_t)avail) {
+                    upipe_warn_va(upipe, "FEC packet shorter than media "
+                                  "packet (%d < %zu), ignoring",
+                                  avail, main_size);
+                    invalid = true;
+                    break;
+                }
+
                 if (copy_header) {
-                    memcpy(dst, peek, RTP_HEADER_SIZE);
+                    uref_block_extract(uref, 0, RTP_HEADER_SIZE, dst);
                     copy_header = false;
                 }
-                for (int i = 0; i < size - RTP_HEADER_SIZE; i++)
-                    dst[RTP_HEADER_SIZE + i] ^= peek[RTP_HEADER_SIZE + i];
-                uref_block_peek_unmap(uref, RTP_HEADER_SIZE, payload_buf, peek);
+                int offset = RTP_HEADER_SIZE;
+                while (offset < (int)main_size) {
+                    const uint8_t *src;
+                    int len = -1;
+                    if (unlikely(!ubase_check(uref_block_read(uref, offset,
+                                        &len, &src))))
+                        break;
+                    for (int j = 0; j < len; j++)
+                        dst[offset + j] ^= src[j];
+                    uref_block_unmap(uref, offset);
+                    offset += len;
+                }
                 processed++;
                 break;
             }
@@ -366,6 +391,12 @@ static void upipe_rtp_fec_correct_packets(struct upipe *upipe,
 
         if (processed == items-1)
             break;
+    }
+
+    if (invalid) {
+        uref_block_unmap(fec_uref, 0);
+        uref_free(fec_uref);
+        return;
     }
 
     /* Maybe possible to merge with above */
