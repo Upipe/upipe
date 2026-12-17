@@ -120,7 +120,7 @@ static inline uint32_t rl32(const void *src)
     return s[0] |
         (s[1] <<  8) |
         (s[2] << 16) |
-        (s[3] << 24);
+        ((uint32_t)s[3] << 24);
 }
 
 #define READ_PIXELS_8(a, b, c) \
@@ -202,20 +202,20 @@ static bool upipe_v210dec_handle(struct upipe *upipe, struct uref *uref,
         return true;
     }
 
-    const uint8_t *input_plane;
-    size_t input_stride;
-    if (unlikely(!ubase_check(uref_pic_plane_read(uref, v210_chroma_str,
-                        0, 0, -1, -1, &input_plane)) ||
-                 !ubase_check(uref_pic_plane_size(uref, v210_chroma_str,
-                      &input_stride, 0, 0, 0)))) {
-        upipe_warn(upipe, "invalid buffer received");
+    uint64_t output_hsize;
+    if (unlikely(!ubase_check(uref_pic_flow_get_hsize(v210dec->flow_def, &output_hsize)))) {
+        upipe_warn(upipe, "could not find output picture size");
         uref_free(uref);
         return true;
     }
 
-    uint64_t output_hsize;
-    if (unlikely(!ubase_check(uref_pic_flow_get_hsize(v210dec->flow_def, &output_hsize)))) {
-        upipe_warn(upipe, "could not find output picture size");
+    const uint8_t *input_plane;
+    size_t input_stride;
+    if (unlikely(!ubase_check(uref_pic_plane_size(uref, v210_chroma_str,
+                      &input_stride, 0, 0, 0)) ||
+                 !ubase_check(uref_pic_plane_read(uref, v210_chroma_str,
+                        0, 0, -1, -1, &input_plane)))) {
+        upipe_warn(upipe, "invalid buffer received");
         uref_free(uref);
         return true;
     }
@@ -224,7 +224,7 @@ static bool upipe_v210dec_handle(struct upipe *upipe, struct uref *uref,
     size_t output_strides[3];
     struct ubuf *ubuf = ubuf_pic_alloc(v210dec->ubuf_mgr, output_hsize, input_vsize);
     if (unlikely(!ubuf)) {
-        // TODO free allocated memory
+        uref_pic_plane_unmap(uref, v210_chroma_str, 0, 0, -1, -1);
         uref_free(uref);
         upipe_throw_fatal(upipe, UBASE_ERR_ALLOC);
         return true;
@@ -233,15 +233,18 @@ static bool upipe_v210dec_handle(struct upipe *upipe, struct uref *uref,
     for (int i = 0; i < 3; i++) {
         const char *chroma = v210dec->output_chroma_map[i];
 
-        if (unlikely(!ubase_check(ubuf_pic_plane_write(ubuf, chroma,
-                            0, 0, -1, -1,
-                            &output_planes[i])) ||
-                     !ubase_check(ubuf_pic_plane_size(ubuf, chroma,
+        if (unlikely(!ubase_check(ubuf_pic_plane_size(ubuf, chroma,
                              &output_strides[i],
-                             0, 0, 0)))) {
-            // TODO free allocated memory`
+                             0, 0, 0)) ||
+                     !ubase_check(ubuf_pic_plane_write(ubuf, chroma,
+                            0, 0, -1, -1,
+                            &output_planes[i])))) {
             upipe_warn(upipe, "invalid buffer received");
+            for (int j = 0; j < i; j++)
+                ubuf_pic_plane_unmap(ubuf, v210dec->output_chroma_map[j],
+                                     0, 0, -1, -1);
             ubuf_free(ubuf);
+            uref_pic_plane_unmap(uref, v210_chroma_str, 0, 0, -1, -1);
             uref_free(uref);
             return true;
         }
