@@ -1835,12 +1835,12 @@ static int upipe_h264f_prepare_au(struct upipe *upipe, struct uref *uref)
             upipe_h264f->pic_struct = upipe_h264f->bf ? H264SEI_STRUCT_BOT :
                                                         H264SEI_STRUCT_TOP;
         else {
-            int32_t delta_poc_bottom = 0;
+            int64_t delta_poc_bottom = 0;
             if (upipe_h264f->poc_type == 0)
                 delta_poc_bottom = upipe_h264f->delta_poc_bottom;
             else if (upipe_h264f->poc_type == 1 &&
                      !upipe_h264f->delta_poc_always_zero)
-                delta_poc_bottom = upipe_h264f->delta_poc1 -
+                delta_poc_bottom = (int64_t)upipe_h264f->delta_poc1 -
                                    upipe_h264f->delta_poc0;
             if (delta_poc_bottom == 0)
                 upipe_h264f->pic_struct = H264SEI_STRUCT_FRAME;
