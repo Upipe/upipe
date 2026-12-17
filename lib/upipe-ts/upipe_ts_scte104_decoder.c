@@ -939,6 +939,11 @@ static void upipe_ts_scte104d_free(struct urefcount *urefcount_real)
     uref_free(upipe_ts_scte104d->flow_def);
     upipe_ts_scte104d_clean_sub_subs(upipe);
     urefcount_clean(urefcount_real);
+    /* the request went to the probes, not to an output that unregisters it
+     * on release: clean it here, with the flow format it holds */
+    if (urequest_get_opaque(&upipe_ts_scte104d->ubuf_mgr_request,
+                            struct upipe *) != NULL)
+        urequest_clean(&upipe_ts_scte104d->ubuf_mgr_request);
     upipe_ts_scte104d_clean_ubuf_mgr(upipe);
     upipe_ts_scte104d_clean_urefcount(upipe);
     upipe_ts_scte104d_free_void(upipe);
