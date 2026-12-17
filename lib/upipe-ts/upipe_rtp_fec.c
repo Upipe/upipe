@@ -742,6 +742,11 @@ static void upipe_rtp_fec_colrow_input(struct upipe *upipe, struct uref *uref)
 
     const uint8_t *fec_header = uref_block_peek(uref, RTP_HEADER_SIZE,
             sizeof(fec_buffer), fec_buffer);
+    if (unlikely(fec_header == NULL)) {
+        upipe_warn(upipe, "FEC packet too short, ignoring");
+        uref_free(uref);
+        return;
+    }
     uint8_t d = smpte_fec_check_d(fec_header);
     uint8_t offset = smpte_fec_get_offset(fec_header);
     uint8_t na = smpte_fec_get_na(fec_header);
