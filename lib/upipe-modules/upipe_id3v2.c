@@ -88,9 +88,16 @@ static int catch_proxy(struct uprobe *uprobe, struct upipe *inner,
     if (uprobe_id3v2d_check_tag(event, args, &uref)) {
         const uint8_t *id3v2;
         int block_size = -1;
-        uref_block_read(uref, 0, &block_size, &id3v2);
+        if (unlikely(!ubase_check(uref_block_read(uref, 0, &block_size,
+                                                  &id3v2))))
+            return UBASE_ERR_NONE;
+        const uint8_t *end = id3v2 + block_size;
 
         id3v2_each_frame(id3v2, frame) {
+            /* the frame size comes from the stream: it must fit in the tag */
+            const uint8_t *data = id3v2_frame_get_data(frame);
+            if (data > end || id3v2_frame_get_size(frame) > end - data)
+                break;
             if (id3v2_frame_get_id(frame) == ID3V2_FRAME_ID_PRIV &&
                 id3v2_frame_validate_priv(frame)) {
                 const char *owner = id3v2_frame_priv_get_owner(frame);
