@@ -126,7 +126,7 @@ static inline uint32_t rl32(const void *src)
 #define READ_PIXELS_8(a, b, c) \
     do { \
         uint32_t val = rl32(src); \
-        src += 4; \
+        src++; \
         *(a)++ = (val >> 2)  & 255; \
         *(b)++ = (val >> 12) & 255; \
         *(c)++ = (val >> 22) & 255; \
@@ -135,7 +135,7 @@ static inline uint32_t rl32(const void *src)
 #define READ_PIXELS_10(a, b, c) \
     do { \
         uint32_t val = rl32(src); \
-        src += 4; \
+        src++; \
         *(a)++ = (val)       & 1023; \
         *(b)++ = (val >> 10) & 1023; \
         *(c)++ = (val >> 20) & 1023; \
@@ -259,7 +259,8 @@ static bool upipe_v210dec_handle(struct upipe *upipe, struct uref *uref,
                 const uint32_t *src = (uint32_t*)input_plane;
 
                 int w = (output_hsize / 6) * 6;
-                v210dec->v210_to_planar_8(src, y, u, v, w);
+                if (w)
+                    v210dec->v210_to_planar_8(src, y, u, v, w);
 
                 y += w;
                 u += w >> 1;
@@ -296,7 +297,8 @@ static bool upipe_v210dec_handle(struct upipe *upipe, struct uref *uref,
                 const uint32_t *src = (uint32_t*)input_plane;
 
                 int w = (output_hsize / 6) * 6;
-                v210dec->v210_to_planar_10(src, y, u, v, w);
+                if (w)
+                    v210dec->v210_to_planar_10(src, y, u, v, w);
 
                 y += w;
                 u += w >> 1;
