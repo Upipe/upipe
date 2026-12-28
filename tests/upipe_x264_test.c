@@ -44,12 +44,15 @@
 #define UBUF_PREPEND        0
 #define UBUF_APPEND         0
 #define UBUF_ALIGN          16
-#define UBUF_ALIGN_OFFSET  0
-#define UPROBE_LOG_LEVEL UPROBE_LOG_DEBUG
-#define WIDTH               96
-#define HEIGHT              64
-#define LIMIT               60
+#define UBUF_ALIGN_OFFSET   0
 
+UREF_ATTR_UNSIGNED(x264_test, counter, "x264.test.id", frame id);
+
+static int limit = 60;
+static uint64_t width = 96;
+static uint64_t height = 64;
+static const char *threads = NULL;
+static int uprobe_log_level = UPROBE_LOG_DEBUG;
 
 /** phony pipe to test upipe_x264 */
 struct x264_test {
@@ -77,7 +80,8 @@ static void test_input(struct upipe *upipe, struct uref *uref,
                        struct upump **upump_p)
 {
     struct x264_test *x264_test = x264_test_from_upipe(upipe);
-    uint64_t pts = 0, dts = 0;
+    uint64_t pts = 0, dts = 0, counter = 0;
+    ubase_assert(uref_x264_test_get_counter(uref, &counter));
     if (uref->udict != NULL) {
         udict_dump(uref->udict, upipe->uprobe);
     }
@@ -87,8 +91,8 @@ static void test_input(struct upipe *upipe, struct uref *uref,
     if (!ubase_check(uref_clock_get_dts_prog(uref, &dts))) {
         upipe_warn(upipe, "received packet with no dts");
     }
-    upipe_dbg_va(upipe, "received pic %d, pts: %"PRIu64" , dts: %"PRIu64,
-                 x264_test->counter, pts, dts);
+    upipe_notice_va(upipe, "received pic %" PRIu64 ", pts: %" PRIu64 " , dts: %" PRIu64,
+                    counter, pts, dts);
     x264_test->counter++;
 
     uref_free(uref);
@@ -133,6 +137,7 @@ static struct upipe_mgr x264_test_mgr = {
 
 static void fill_pic(struct uref *uref, int counter)
 {
+    ubase_assert(uref_x264_test_set_counter(uref, counter));
     size_t hsize, vsize;
     uint8_t macropixel;
     assert(ubase_check(uref_pic_size(uref, &hsize, &vsize, &macropixel)));
@@ -174,10 +179,46 @@ static int catch(struct uprobe *uprobe, struct upipe *upipe,
 
 int main(int argc, char **argv)
 {
+    bool change_size = false;
+    int expected = limit;
+    int c;
     printf("Compiled %s %s (%s)\n", __DATE__, __TIME__, __FILE__);
 
+    while ((c = getopt(argc, argv, "vqc:t:w:h:F")) != -1) {
+        switch (c) {
+            case 'v':
+                uprobe_log_level--;
+                if (uprobe_log_level < UPROBE_LOG_VERBOSE)
+                    uprobe_log_level = UPROBE_LOG_VERBOSE;
+                break;
+            case 'q':
+                uprobe_log_level++;
+                if (uprobe_log_level > UPROBE_LOG_ERROR)
+                    uprobe_log_level = UPROBE_LOG_ERROR;
+                break;
+            case 'c':
+                limit = atoi(optarg);
+                break;
+            case 't':
+                threads = optarg;
+                break;
+            case 'w':
+                width = strtoull(optarg, NULL, 10);
+                break;
+            case 'h':
+                height = strtoull(optarg, NULL, 10);
+                break;
+            case 'F':
+                change_size = true;
+                break;
+            default:
+                printf("Invalid options '%c'\n", c);
+                exit(-1);
+        }
+    }
+
     struct uref *pic;
-    int counter;
+    int counter = 0;
     uint64_t pts;
 
     /* upipe env */
@@ -199,8 +240,8 @@ int main(int argc, char **argv)
 
     struct uprobe uprobe;
     uprobe_init(&uprobe, catch, NULL);
-    struct uprobe *logger = uprobe_stdio_alloc(&uprobe, stdout,
-                                               UPROBE_LOG_LEVEL);
+    struct uprobe *logger =
+        uprobe_stdio_alloc(&uprobe, stdout, uprobe_log_level);
     assert(logger != NULL);
     logger = uprobe_ubuf_mem_alloc(logger, umem_mgr, UBUF_POOL_DEPTH,
                                    UBUF_POOL_DEPTH);
@@ -215,22 +256,21 @@ int main(int argc, char **argv)
     ubase_assert(uref_pic_flow_add_plane(flow_def, 1, 1, 1, "y8"));
     ubase_assert(uref_pic_flow_add_plane(flow_def, 2, 2, 1, "u8"));
     ubase_assert(uref_pic_flow_add_plane(flow_def, 2, 2, 1, "v8"));
-    ubase_assert(uref_pic_flow_set_hsize(flow_def, WIDTH));
-    ubase_assert(uref_pic_flow_set_vsize(flow_def, HEIGHT));
+    ubase_assert(uref_pic_flow_set_hsize(flow_def, width));
+    ubase_assert(uref_pic_flow_set_vsize(flow_def, height));
     struct urational fps = { .num = 25, .den = 1 };
     ubase_assert(uref_pic_flow_set_fps(flow_def, fps));
 
     /* x264 pipe */
     struct upipe *x264 = upipe_void_alloc(upipe_x264_mgr,
-                    uprobe_pfx_alloc(uprobe_use(logger), UPROBE_LOG_LEVEL,
+                    uprobe_pfx_alloc(uprobe_use(logger), UPROBE_LOG_VERBOSE,
                                      "x264"));
     assert(x264);
     ubase_assert(upipe_set_flow_def(x264, flow_def));
-    uref_free(flow_def);
 
     /* x264_test */
     struct upipe *x264_test = upipe_void_alloc(&x264_test_mgr,
-                    uprobe_pfx_alloc(uprobe_use(logger), UPROBE_LOG_LEVEL,
+                    uprobe_pfx_alloc(uprobe_use(logger), UPROBE_LOG_VERBOSE,
                                      "x264_test"));
     ubase_assert(upipe_set_output(x264, x264_test));
 
@@ -240,21 +280,61 @@ int main(int argc, char **argv)
     ubase_assert(upipe_x264_set_default_preset(x264, "faster", NULL));
     ubase_assert(upipe_x264_set_profile(x264, "high"));
     ubase_assert(upipe_x264_set_default(x264));
+    /* frame threads */
+    if (threads)
+        ubase_assert(upipe_set_option(x264, "threads", threads));
 
     /* encoding test */
-    for (counter = 0; counter < LIMIT; counter ++) {
-        printf("Sending pic %d\n", counter);
-        pic = uref_pic_alloc(uref_mgr, pic_mgr, WIDTH, HEIGHT);
+    for (int i = 0; i < limit; i++) {
+        uprobe_notice_va(logger, NULL, "Sending pic %d\n", ++counter);
+        pic = uref_pic_alloc(uref_mgr, pic_mgr, width, height);
         assert(pic);
         fill_pic(pic, counter);
-        pts = counter + 42;
+        pts = counter * fps.den * UCLOCK_FREQ / fps.num;
         uref_clock_set_pts_orig(pic, pts);
-        uref_clock_set_pts_prog(pic, pts * UCLOCK_FREQ + UINT32_MAX);
+        uref_clock_set_pts_sys(pic, pts);
+        uref_clock_set_pts_prog(pic, pts + UINT32_MAX);
         upipe_input(x264, pic, NULL);
     }
 
+    uprobe_notice_va(logger, NULL, "Sending invalid pic %d\n", ++counter);
+    pic = uref_pic_alloc(uref_mgr, pic_mgr, width / 2, height / 2);
+    assert(pic);
+    fill_pic(pic, counter);
+    pts = counter * fps.den * UCLOCK_FREQ / fps.num;
+    uref_clock_set_pts_orig(pic, pts);
+    uref_clock_set_pts_sys(pic, pts);
+    uref_clock_set_pts_prog(pic, pts + UINT32_MAX);
+    upipe_input(x264, pic, NULL);
+
+    if (change_size) {
+        ubase_assert(uref_pic_flow_set_hsize(flow_def, width / 2));
+        ubase_assert(uref_pic_flow_set_vsize(flow_def, height / 2));
+        ubase_assert(upipe_set_flow_def(x264, flow_def));
+
+        /* encoding test */
+        for (int i = 0; i < limit; i++) {
+            uprobe_notice_va(logger, NULL, "Sending pic %d\n", ++counter);
+            pic = uref_pic_alloc(uref_mgr, pic_mgr, width / 2, height / 2);
+            assert(pic);
+            fill_pic(pic, counter);
+            pts = counter * fps.den * UCLOCK_FREQ / fps.num;
+            uref_clock_set_pts_orig(pic, pts);
+            uref_clock_set_pts_sys(pic, pts);
+            uref_clock_set_pts_prog(pic, pts + UINT32_MAX);
+            upipe_input(x264, pic, NULL);
+        }
+        expected += limit;
+    }
+
+    uref_free(flow_def);
+
     /* release pipes */
     upipe_release(x264);
+
+    /* every valid picture must have been encoded */
+    struct x264_test *test = x264_test_from_upipe(x264_test);
+    assert(test->counter == expected);
     test_free(x264_test);
 
     /* clean everything */
