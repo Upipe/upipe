@@ -135,6 +135,9 @@ struct upipe_x264 {
     /** last input PTS (system time) */
     uint64_t input_pts_sys;
 
+    /** buffered urefs in x264 pic.opaque */
+    struct uchain buffered;
+
     /** public structure */
     struct upipe upipe;
 };
@@ -368,6 +371,7 @@ static struct upipe *upipe_x264_alloc(struct upipe_mgr *mgr,
     upipe_x264->sar.num = upipe_x264->sar.den = 1;
     upipe_x264->overscan = 0; /* undef */
     upipe_x264->mpeg2_ar = 1;
+    ulist_init(&upipe_x264->buffered);
 
     upipe_x264->last_dts = UINT64_MAX;
     upipe_x264->last_dts_sys = UINT64_MAX;
@@ -986,6 +990,7 @@ static bool upipe_x264_handle(struct upipe *upipe, struct uref *uref,
         pic.img.i_plane = i;
 
         /* encode frame ! */
+        ulist_add(&upipe_x264->buffered, uref_to_uchain(uref));
         ret = x264_encoder_encode(upipe_x264->encoder,
                                   &nals, &nals_num, &pic, &pic);
 
@@ -1004,7 +1009,11 @@ static bool upipe_x264_handle(struct upipe *upipe, struct uref *uref,
 
     if (unlikely(ret < 0)) {
         upipe_warn(upipe, "Error encoding frame");
-        uref_free(uref);
+        x264_encoder_close(upipe_x264->encoder);
+        upipe_x264->encoder = NULL;
+        struct uchain *uchain;
+        while ((uchain = ulist_pop(&upipe_x264->buffered)))
+            uref_free(uref_from_uchain(uchain));
         return true;
     } else if (unlikely(ret == 0)) {
         upipe_verbose(upipe, "No nal units returned");
@@ -1014,6 +1023,7 @@ static bool upipe_x264_handle(struct upipe *upipe, struct uref *uref,
     /* get uref back */
     uref = pic.opaque;
     assert(uref);
+    ulist_delete(uref_to_uchain(uref));
 
     for (i = 0; i < nals_num; i++) {
         size += nals[i].i_payload;
