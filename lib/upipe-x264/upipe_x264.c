@@ -1208,7 +1208,7 @@ static int upipe_x264_check_ubuf_mgr(struct upipe *upipe,
         return UBASE_ERR_NONE; /* should not happen */
 
     upipe_x264_store_flow_def_requested(upipe, flow_format);
-    upipe_x264_build_flow_def(upipe);
+    upipe_x264_store_flow_def(upipe, NULL);
 
     bool was_buffered = !upipe_x264_check_input(upipe);
     upipe_x264_output_input(upipe);
