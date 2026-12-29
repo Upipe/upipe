@@ -123,6 +123,10 @@ struct upipe_x264 {
     uint8_t mpeg2_ar;
     /** chroma subsampling */
     int chroma_subsampling;
+    /** input width */
+    uint64_t width;
+    /** input height */
+    uint64_t height;
 
     /** last DTS */
     uint64_t last_dts;
@@ -394,10 +398,8 @@ static int upipe_x264_open(struct upipe *upipe, struct uref *uref)
     struct upipe_x264 *upipe_x264 = upipe_x264_from_upipe(upipe);
     struct urational fps = {0, 0};
     x264_param_t *params = &upipe_x264->params;
-    size_t width = 0, height = 0;
     int ret;
 
-    uref_pic_size(uref, &width, &height, NULL);
     bool tff = uref_pic_check_tff(uref);
 
     if (upipe_x264->encoder) {
@@ -406,15 +408,13 @@ static int upipe_x264_open(struct upipe *upipe, struct uref *uref)
 #ifdef HAVE_X264_MPEG2
         if (upipe_x264_mpeg2_enabled(upipe))
             need_update =
-                (params->i_width != width || params->i_height != height ||
-                 params->i_csp != upipe_x264->chroma_subsampling ||
+                (params->i_csp != upipe_x264->chroma_subsampling ||
                  params->vui.i_aspect_ratio_information !=
                      upipe_x264->mpeg2_ar);
         else
 #endif
             need_update =
-                (params->i_width != width || params->i_height != height ||
-                 params->i_csp != upipe_x264->chroma_subsampling ||
+                (params->i_csp != upipe_x264->chroma_subsampling ||
                  params->vui.i_sar_width != upipe_x264->sar.num ||
                  params->vui.i_sar_height != upipe_x264->sar.den ||
                  params->vui.i_overscan != upipe_x264->overscan ||
@@ -425,9 +425,8 @@ static int upipe_x264_open(struct upipe *upipe, struct uref *uref)
 
         upipe_notice_va(upipe,
                         "Flow parameters changed, reconfiguring encoder "
-                        "(%d:%zu, %d:%zu, %s:%s, %d:%" PRId64 ", %d:%" PRIu64
+                        "(%s:%s, %d:%" PRId64 ", %d:%" PRIu64
                         ", %d:%d)",
-                        params->i_width, width, params->i_height, height,
                         params->b_tff ? "tff" : "bff", tff ? "tff" : "bff",
                         params->vui.i_sar_width, upipe_x264->sar.num,
                         params->vui.i_sar_height, upipe_x264->sar.den,
@@ -460,8 +459,8 @@ static int upipe_x264_open(struct upipe *upipe, struct uref *uref)
         params->vui.i_overscan = upipe_x264->overscan;
     }
     params->i_csp = upipe_x264->chroma_subsampling;
-    params->i_width = width;
-    params->i_height = height;
+    params->i_width = upipe_x264->width;
+    params->i_height = upipe_x264->height;
     params->b_tff = tff;
     params->b_interlaced =
         !uref_pic_check_progressive(upipe_x264->flow_def_input);
@@ -843,6 +842,8 @@ static int upipe_x264_set_flow_def_real(struct upipe *upipe,
 
     upipe_x264->chroma_subsampling =
         upipe_x264_csp_from_flow_def(upipe, flow_def);
+    uref_pic_flow_get_hsize(flow_def, &upipe_x264->width);
+    uref_pic_flow_get_vsize(flow_def, &upipe_x264->height);
 
     flow_def = upipe_x264_store_flow_def_input(upipe, flow_def);
     if (flow_def != NULL) {
@@ -893,6 +894,17 @@ static bool upipe_x264_handle(struct upipe *upipe, struct uref *uref,
 
     if (likely(uref)) {
         pic.opaque = uref;
+
+        size_t width = 0, height = 0;
+        uref_pic_size(uref, &width, &height, NULL);
+        if (width != upipe_x264->width || height != upipe_x264->height) {
+            upipe_warn_va(upipe,
+                        "invalid input buffer size %zux%zu"
+                        ", expected %" PRIu64 "x%" PRIu64,
+                        width, height, upipe_x264->width, upipe_x264->height);
+            uref_free(uref);
+            return true;
+        }
 
         /* open encoder if not already opened or if update needed */
         if (unlikely(!ubase_check(upipe_x264_open(upipe, uref)))) {
@@ -1234,7 +1246,8 @@ static int upipe_x264_set_flow_def(struct upipe *upipe,
     uint64_t hsize, vsize;
     if (!ubase_check(uref_pic_flow_get_fps(flow_def, &fps) ||
         !ubase_check(uref_pic_flow_get_hsize(flow_def, &hsize)) ||
-        !ubase_check(uref_pic_flow_get_vsize(flow_def, &vsize)))) {
+        !ubase_check(uref_pic_flow_get_vsize(flow_def, &vsize)) ||
+        !hsize || !vsize)) {
         upipe_err(upipe, "incompatible flow def");
         return UBASE_ERR_INVALID;
     }
